@@ -11,26 +11,31 @@ os.makedirs(OUT_DIR, exist_ok=True)
 BG = (79, 70, 229, 255)  # brand indigo
 
 
-def make_full_bleed(w, h, mark_frac=0.55):
-    # Solid, fully opaque brand-color canvas with the waveform mark centered.
-    # Store listing logos are displayed as flat images (not OS tiles), so no
-    # transparency - unlike the in-package Assets/*.png which Windows
-    # composites onto AppxManifest's BackgroundColor itself.
-    img = Image.new("RGBA", (w, h), BG)
+def make_badge(size, padding_frac=0.0):
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    mark_size = int(min(w, h) * mark_frac)
+    pad = size * padding_frac
+    inner = size - 2 * pad
+    margin = pad + inner * 0.04
+    draw.ellipse(
+        [margin, margin, size - margin, size - margin],
+        fill=BG,
+        outline=(49, 46, 129, 255),
+        width=max(1, int(size // 64)),
+    )
+
     bar_heights = [0.28, 0.5, 0.72, 0.95, 0.72, 0.5, 0.28]
     n = len(bar_heights)
-    bar_w = mark_size * 0.09
-    gap = mark_size * 0.05
+    bar_w = inner * 0.055
+    gap = inner * 0.035
     total_w = n * bar_w + (n - 1) * gap
-    start_x = (w - total_w) / 2
-    cy = h / 2
+    start_x = pad + (inner - total_w) / 2
+    cy = size / 2
     radius = bar_w / 2
 
     for i, h_frac in enumerate(bar_heights):
-        bar_h = mark_size * h_frac
+        bar_h = inner * 0.62 * h_frac
         x0 = start_x + i * (bar_w + gap)
         x1 = x0 + bar_w
         y0 = cy - bar_h / 2
@@ -40,16 +45,27 @@ def make_full_bleed(w, h, mark_frac=0.55):
     return img
 
 
+def make_portrait(w, h):
+    # Transparent canvas, badge centered - same treatment as the squares.
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    badge_size = int(min(w, h) * 0.55)
+    badge = make_badge(badge_size, padding_frac=0.0)
+    x = (w - badge_size) // 2
+    y = (h - badge_size) // 2
+    img.paste(badge, (x, y), badge)
+    return img
+
+
 TARGETS = {
-    "StoreLogo-1080x1080.png": (1080, 1080, 0.55),
-    "StoreLogo-300x300.png": (300, 300, 0.55),
-    "StoreLogo-150x150.png": (150, 150, 0.55),
-    "StoreLogo-71x71.png": (71, 71, 0.6),
+    "StoreLogo-1080x1080.png": 1080,
+    "StoreLogo-300x300.png": 300,
+    "StoreLogo-150x150.png": 150,
+    "StoreLogo-71x71.png": 71,
 }
 
-for name, (w, h, frac) in TARGETS.items():
-    make_full_bleed(w, h, frac).save(os.path.join(OUT_DIR, name))
+for name, size in TARGETS.items():
+    make_badge(size, padding_frac=0.12).save(os.path.join(OUT_DIR, name))
     print("Wrote", name)
 
-make_full_bleed(720, 1080, 0.45).save(os.path.join(OUT_DIR, "StoreLogo-720x1080.png"))
+make_portrait(720, 1080).save(os.path.join(OUT_DIR, "StoreLogo-720x1080.png"))
 print("Wrote StoreLogo-720x1080.png")
