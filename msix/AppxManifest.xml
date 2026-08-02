@@ -2,11 +2,16 @@
 <!--
   PLACEHOLDER IDENTITY: for local sideload testing only.
   Before submitting to the Microsoft Store, replace:
-    - Identity/@Name        with the package name reserved in Partner Center
-    - Identity/@Publisher   with the exact Publisher CN Partner Center assigns
+    - Identity/@Name        with the Package/Identity Name from Partner Center's
+                              App identity page (looks like "12345Publisher.DesktopViewerForPocket")
+    - Identity/@Publisher   with the exact Publisher ID from that same page
+                              (looks like "CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX")
     - Properties/PublisherDisplayName with your registered publisher display name
   These three values must match your Partner Center app reservation exactly
-  or submission will be rejected.
+  or submission will be rejected. The local dev cert (PocketViewerDev.pfx)
+  only matches the placeholder Publisher below - once you swap in the real
+  Publisher ID, local sideload builds need a fresh cert, or just sign with
+  Partner Center's own flow instead.
 -->
 <Package
     xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -15,12 +20,12 @@
     IgnorableNamespaces="uap rescap">
 
   <Identity
-      Name="PocketRecordingsViewer.Dev"
+      Name="DesktopViewerForPocket.Dev"
       Publisher="CN=PocketRecordingsViewerDev"
       Version="1.0.0.0" />
 
   <Properties>
-    <DisplayName>Pocket Recordings Viewer</DisplayName>
+    <DisplayName>Desktop Viewer for Pocket</DisplayName>
     <PublisherDisplayName>MadeBySaints</PublisherDisplayName>
     <Logo>Assets\Square150x150Logo.png</Logo>
   </Properties>
@@ -34,10 +39,10 @@
   </Resources>
 
   <Applications>
-    <Application Id="PocketRecordingsViewer" Executable="PocketViewer.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="DesktopViewerForPocket" Executable="DesktopViewerForPocket.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-          DisplayName="Pocket Recordings Viewer"
-          Description="Browse Pocket AI recordings: summaries, transcripts, mind maps, notes, and AI breakdowns."
+          DisplayName="Desktop Viewer for Pocket"
+          Description="An unofficial, third-party desktop viewer for your own Pocket AI recordings: summaries, transcripts, mind maps, notes, and AI breakdowns. Not affiliated with or endorsed by Pocket AI."
           BackgroundColor="#4f46e5"
           Square150x150Logo="Assets\Square150x150Logo.png"
           Square44x44Logo="Assets\Square44x44Logo.png">

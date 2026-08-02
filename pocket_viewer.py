@@ -1,7 +1,8 @@
-"""Pocket AI recordings viewer — browse recordings, summaries, mind maps,
-full transcripts, local notes/tags, and AI-generated breakdowns, all pulled
-live from the Pocket API. API keys are entered via Settings and stored
-per-user, never bundled into the app.
+"""Desktop Viewer for Pocket — an unofficial, third-party viewer for your own
+Pocket AI recordings: summaries, mind maps, full transcripts, local
+notes/tags, and AI-generated breakdowns, all pulled live from the Pocket
+API. API keys are entered via Settings and stored per-user, never bundled
+into the app. Not affiliated with or endorsed by Pocket AI.
 
 Run: python pocket_viewer.py
 """
@@ -393,7 +394,7 @@ class DumpAllDialog(tk.Toplevel):
 class PocketViewer(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Pocket Recordings Viewer")
+        self.title("Desktop Viewer for Pocket")
         self.geometry("1300x720")
         try:
             self.iconbitmap(resource_path("app_icon.ico"))
@@ -451,9 +452,10 @@ class PocketViewer(tk.Tk):
 
     def _show_about(self):
         messagebox.showinfo(
-            "About Pocket Recordings Viewer",
-            f"Pocket Recordings Viewer\nVersion {APP_VERSION}\n\n"
-            "An unofficial third-party viewer for Pocket AI recordings.",
+            "About Desktop Viewer for Pocket",
+            f"Desktop Viewer for Pocket\nVersion {APP_VERSION}\n\n"
+            "An unofficial, third-party viewer for your own Pocket AI recordings.\n"
+            "Not affiliated with or endorsed by Pocket AI.",
         )
 
     def _open_settings(self):
@@ -467,7 +469,7 @@ class PocketViewer(tk.Tk):
 
     @staticmethod
     def export_root():
-        root = os.path.join(os.path.expanduser("~"), "Documents", "PocketViewer Exports")
+        root = os.path.join(os.path.expanduser("~"), "Documents", "Desktop Viewer for Pocket Exports")
         os.makedirs(root, exist_ok=True)
         return root
 

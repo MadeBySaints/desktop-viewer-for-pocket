@@ -1,18 +1,18 @@
-"""Per-user config storage for Pocket Viewer.
+"""Per-user config storage for Desktop Viewer for Pocket.
 
 Keys and local-only data (hidden recordings, notes/tags) live outside the
 app's install directory so the app can be distributed/shared without
 carrying anyone's secrets, and so multiple users on the same machine (or a
 reinstalled/updated exe) don't lose their settings.
 
-Windows: %APPDATA%\\PocketViewer\\
-Other:   ~/.config/PocketViewer/
+Windows: %APPDATA%\\DesktopViewerForPocket\\
+Other:   ~/.config/DesktopViewerForPocket/
 """
 import json
 import os
 import sys
 
-APP_NAME = "PocketViewer"
+APP_NAME = "DesktopViewerForPocket"
 
 _CONFIG_DEFAULTS = {
     "pocket_api_key": "",

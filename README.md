@@ -1,8 +1,10 @@
-# Pocket Recordings Viewer
+# Desktop Viewer for Pocket
 
-An unofficial desktop viewer for [Pocket AI](https://heypocketai.com) recordings — browse
-summaries, transcripts, mind maps, tag/note your own recordings, generate AI breakdowns via
-Google Gemini, and export or archive anything to disk.
+An unofficial, third-party desktop viewer for [Pocket AI](https://heypocketai.com)
+recordings — browse summaries, transcripts, mind maps, tag/note your own recordings,
+generate AI breakdowns via Google Gemini, and export or archive anything to disk.
+
+Not affiliated with or endorsed by Pocket AI.
 
 ## Running from source
 
@@ -18,8 +20,8 @@ or double-click `run.bat`.
 On first launch, use **File > Settings** to enter your Pocket API key (Pocket app → Settings →
 Developer → API Keys) and, optionally, a Google Gemini API key
 ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)) to enable the AI breakdown
-feature. Keys are stored per-user in `%APPDATA%\PocketViewer\config.json`, never bundled into
-the app or committed to this repo.
+feature. Keys are stored per-user in `%APPDATA%\DesktopViewerForPocket\config.json`, never
+bundled into the app or committed to this repo.
 
 ## Building the exe
 
@@ -27,8 +29,8 @@ the app or committed to this repo.
 build_exe.bat
 ```
 
-Installs PyInstaller if missing, builds `dist\PocketViewer.exe`. GitHub Actions builds this
-automatically on every push to `main` (see below for tagged releases).
+Installs PyInstaller if missing, builds `dist\DesktopViewerForPocket.exe`. GitHub Actions
+builds this automatically on every push to `main` (see below for tagged releases).
 
 ## Versioning and releases
 
