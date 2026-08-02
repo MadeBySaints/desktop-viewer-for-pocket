@@ -1,17 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  PLACEHOLDER IDENTITY: for local sideload testing only.
-  Before submitting to the Microsoft Store, replace:
-    - Identity/@Name        with the Package/Identity Name from Partner Center's
-                              App identity page (looks like "12345Publisher.DesktopViewerForPocket")
-    - Identity/@Publisher   with the exact Publisher ID from that same page
-                              (looks like "CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX")
-    - Properties/PublisherDisplayName with your registered publisher display name
-  These three values must match your Partner Center app reservation exactly
-  or submission will be rejected. The local dev cert (PocketViewerDev.pfx)
-  only matches the placeholder Publisher below - once you swap in the real
-  Publisher ID, local sideload builds need a fresh cert, or just sign with
-  Partner Center's own flow instead.
+  Real identity, from Partner Center's App identity page (reserved 2026-08-02).
+  Bump Identity/@Version before each new Store submission.
 -->
 <Package
     xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -20,8 +10,8 @@
     IgnorableNamespaces="uap rescap">
 
   <Identity
-      Name="DesktopViewerForPocket.Dev"
-      Publisher="CN=PocketRecordingsViewerDev"
+      Name="MadeBySaints.DesktopViewerforPocket"
+      Publisher="CN=89F8DABE-3BFA-4072-8AA4-3FB3435DDE15"
       Version="1.0.0.0" />
 
   <Properties>
