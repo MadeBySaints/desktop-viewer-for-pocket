@@ -1,0 +1,18 @@
+build/
+dist/
+*.spec
+__pycache__/
+
+# MSIX packaging: PackageFiles is a build output (copied PyInstaller onedir
+# build), never source. Certs/private keys must never be committed.
+msix/PackageFiles/
+msix/*.msix
+msix/*.pfx
+msix/*.pvk
+msix/*.cer
+
+# Local test/scratch artifacts
+export_debug.txt
+theme_debug.txt
+sandbox_test_from_bash.txt
+_*.py
