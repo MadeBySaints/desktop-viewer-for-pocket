@@ -2,6 +2,9 @@
 
 _Last updated: 2026-08-02_
 
+**Hosted copy (use this URL for Store submission):**
+https://dpsusa.org/pages/desktop-viewer-for-pocket-privacy
+
 Desktop Viewer for Pocket ("the App") is an unofficial, third-party desktop application for
 browsing your own [Pocket AI](https://heypocketai.com) recordings. It is not affiliated with,
 endorsed by, or officially connected to Pocket AI. This policy explains what data the App
@@ -44,4 +47,4 @@ exported files — remove these manually if you want your locally stored data fu
 
 ## Contact
 
-Questions about this policy: [ADD SUPPORT EMAIL BEFORE STORE SUBMISSION]
+Questions about this policy: hunsinger89@gmail.com
