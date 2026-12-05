@@ -8,7 +8,8 @@ helpers.isolate()
 helpers.install_tk_stub()
 
 import content  # noqa: E402
-import detail_cache  # noqa: E402
+import detail_cache
+import library_index  # noqa: E402
 import pocket_viewer as pv  # noqa: E402
 import settings_store  # noqa: E402
 import sync_client  # noqa: E402
@@ -171,6 +172,7 @@ def make_viewer(recordings=None, records=None, show_hidden=False):
     view.sync_status_var = Var("")
     view.status_var = Var("")
     view.cache = detail_cache.DetailCache(os.path.join(helpers.isolate(), "cache.sqlite3"))
+    view.index = library_index.LibraryIndex(os.path.join(helpers.isolate(), "index.sqlite3"))
     view.detail_cache = {}
     view._fetching = set()
     view.summary_text = FakeText()

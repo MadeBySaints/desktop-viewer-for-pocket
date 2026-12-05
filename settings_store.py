@@ -8,16 +8,20 @@ reinstalled/updated exe) don't lose their settings.
 Windows: %APPDATA%\\DesktopViewerForPocket\\
 Other:   ~/.config/DesktopViewerForPocket/
 
-Data files start at schema version 2, where notes/tags/hidden state live in a
+Records start at schema version 2, where notes/tags/hidden state live in a
 single `records` map keyed by recording id (see sync_client.py for the record
-shape). Version 1 files, which kept a `hidden` list plus a `notes` map, are
-migrated on load.
+shape). They are stored in `library.sqlite3` (see record_store.py); the old
+`data.json` document is imported once and then retired as
+`data.json.migrated`, so an older build can still read it if the user rolls
+back. Version 1 JSON files, which kept a `hidden` list plus a `notes` map, are
+migrated during that import.
 """
 import json
 import os
 import shutil
 import sys
 
+import record_store
 import secretbox
 from sync_client import blank_record, now_ts
 
@@ -74,6 +78,10 @@ def _config_path():
 
 def _data_path():
     return os.path.join(config_dir(), "data.json")
+
+
+def _db_path():
+    return record_store.store_path(config_dir())
 
 
 def _load(path, defaults):
@@ -149,24 +157,63 @@ def save_config(cfg):
     _save(_config_path(), merged)
 
 
-def load_data():
-    if not os.path.exists(_data_path()):
-        return _blank_data()
+def _import_legacy_file():
+    """One-time import of the pre-SQLite `data.json` document.
+
+    Returns the migrated document, or None when there is nothing to import.
+    The file is retired either way, so a corrupt one cannot make every launch
+    retry the import.
+    """
+    path = _data_path()
+    if not os.path.exists(path):
+        return None
     try:
-        with open(_data_path(), "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             loaded = json.load(f)
     except (json.JSONDecodeError, OSError):
-        return _blank_data()
-    if not isinstance(loaded, dict):
-        return _blank_data()
-    data = _migrate(loaded)
-    data["lastSyncRev"] = int(data.get("lastSyncRev") or 0)
-    return data
+        loaded = None
+    _retire_legacy_file("corrupt" if not isinstance(loaded, dict) else "migrated")
+    return _migrate(loaded) if isinstance(loaded, dict) else None
+
+
+def _retire_legacy_file(suffix):
+    target = f"{_data_path()}.{suffix}"
+    try:
+        os.replace(_data_path(), target)
+    except OSError:
+        pass
+
+
+def load_data():
+    """Load records from SQLite, importing a legacy data.json on first run."""
+    store = record_store.RecordStore(_db_path())
+    try:
+        if store.is_empty():
+            legacy = _import_legacy_file()
+            if legacy is not None:
+                store.save_all(legacy.get("records") or {})
+                store.set_meta("lastSyncRev", int(legacy.get("lastSyncRev") or 0))
+        data = _blank_data()
+        data["records"] = store.load_all()
+        try:
+            data["lastSyncRev"] = int(store.get_meta("lastSyncRev", 0) or 0)
+        except (TypeError, ValueError):
+            data["lastSyncRev"] = 0
+        return data
+    finally:
+        store.close()
 
 
 def save_data(data):
+    """Persist the whole record map. Undo, restore and sync merges all produce a
+    complete map, so writing it as the authoritative state is correct here."""
     data["version"] = 2
-    _save(_data_path(), data)
+    store = record_store.RecordStore(_db_path())
+    try:
+        store.save_all(data.get("records") or {})
+        store.set_meta("lastSyncRev", int(data.get("lastSyncRev") or 0))
+    finally:
+        store.close()
 
 
 # ---------- record accessors ----------

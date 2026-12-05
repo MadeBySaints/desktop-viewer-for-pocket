@@ -17,14 +17,22 @@ handles and how.
   are encrypted with DPAPI, which ties them to your user account, so a copied file does not
   reveal them. They are never sent anywhere except directly to Pocket's API
   (`public.heypocketai.com`) and to the AI provider you selected in Settings.
-- **Notes, tags, hidden state and AI breakdowns** are stored in `data.json` in the same folder,
-  with a one-generation backup (`data.json.bak`). They are sent only to a sync server you host
-  yourself, and only if you configure one.
+- **Notes, tags, hidden state and AI breakdowns** are stored in `library.sqlite3` in the same
+  folder. A `data.json` written by an older version is imported once and kept as
+  `data.json.migrated` so nothing is lost on upgrade. This data is sent only to a sync server
+  you host yourself, and only if you configure one.
+- **Ask Your Library** sends the question and only the handful of passages retrieved for it to
+  the AI provider you configured - not your whole library. Generated answers are cached in
+  `breakdowns.sqlite3` so the same source is not sent again for the same provider and model;
+  deleting that file only costs a re-generation, never notes.
 - **Exported files** (summaries, transcripts, mind maps, notes, raw data) are written only to
   a location you choose or the default `Documents\Desktop Viewer for Pocket Exports\` folder.
 
 None of the above is transmitted to the App's developer or any third party other than the
-services listed above, which you have explicitly configured with your own credentials.
+services listed above, which you have explicitly configured with your own credentials. The
+optional sync server stores synced notes as plain text on the machine you run it on: anyone with
+access to that server or its database can read them, so host it somewhere you trust and keep
+its token private.
 
 ## Third-party services
 

@@ -38,17 +38,17 @@ class ConfigStorageTests(unittest.TestCase):
         self.assertEqual(cfg["pocket_api_key"], "legacy-plain")
         self.assertEqual(cfg["theme"], "light")
 
-    def test_data_save_keeps_one_generation_of_backup(self):
+    def test_data_saves_are_durable_in_sqlite(self):
         data = settings_store.load_data()
         settings_store.set_note(data, "r1", "first", [])
         settings_store.save_data(data)
         settings_store.set_note(data, "r1", "second", [])
         settings_store.save_data(data)
 
-        backup = os.path.join(settings_store.config_dir(), "data.json.bak")
-        self.assertTrue(os.path.exists(backup), "expected a data.json.bak")
-        self.assertIn("first", helpers.read_text(backup))
-        self.assertIn("second", helpers.read_text(os.path.join(settings_store.config_dir(), "data.json")))
+        self.assertEqual(settings_store.get_note(settings_store.load_data(), "r1")["note"], "second")
+        # SQLite (WAL) is the store now; a whole-document JSON rewrite is gone.
+        self.assertFalse(os.path.exists(os.path.join(settings_store.config_dir(), "data.json")))
+        self.assertTrue(os.path.exists(os.path.join(settings_store.config_dir(), "library.sqlite3")))
 
     def test_font_size_default_is_a_number(self):
         self.assertIsInstance(settings_store.load_config()["font_size"], int)

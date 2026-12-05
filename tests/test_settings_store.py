@@ -20,24 +20,30 @@ class SettingsStoreTests(unittest.TestCase):
         reloaded = settings_store.load_data()
         self.assertEqual(settings_store.get_note(reloaded, "r1"), {"note": "hello", "tags": ["a"]})
 
-    def test_migrates_version_1_file(self):
+    def test_migrates_version_1_file_into_sqlite(self):
         os.makedirs(os.path.dirname(self.data_path), exist_ok=True)
         with open(self.data_path, "w", encoding="utf-8") as handle:
-            json.dump({"hidden": ["h1"], "notes": {"n1": {"note": "legacy", "tags": ["t"]}}}, handle)
+            json.dump(
+                {"hidden": ["h1"], "notes": {"n1": {"note": "legacy", "tags": ["t"]}}, "lastSyncRev": 4},
+                handle,
+            )
         data = settings_store.load_data()
         self.assertTrue(settings_store.is_hidden(data, "h1"))
         self.assertEqual(settings_store.get_note(data, "n1"), {"note": "legacy", "tags": ["t"]})
+        self.assertEqual(data["lastSyncRev"], 4)
         settings_store.save_data(data)
-        with open(self.data_path, encoding="utf-8") as handle:
-            on_disk = json.load(handle)
-        self.assertNotIn("hidden", on_disk)
-        self.assertNotIn("notes", on_disk)
+        # The JSON document is imported once and kept aside, not rewritten.
+        self.assertFalse(os.path.exists(self.data_path))
+        self.assertTrue(os.path.exists(self.data_path + ".migrated"))
+        self.assertEqual(settings_store.get_note(settings_store.load_data(), "n1")["note"], "legacy")
 
     def test_corrupt_file_falls_back_to_empty(self):
         os.makedirs(os.path.dirname(self.data_path), exist_ok=True)
         with open(self.data_path, "w", encoding="utf-8") as handle:
             handle.write("{not json")
         self.assertEqual(settings_store.load_data()["records"], {})
+        # A corrupt legacy file is moved aside so it cannot be retried forever.
+        self.assertTrue(os.path.exists(self.data_path + ".corrupt"))
 
     def test_writes_are_timestamped_for_sync(self):
         data = settings_store.load_data()
@@ -76,6 +82,15 @@ class SettingsStoreTests(unittest.TestCase):
         settings_store.set_note(data, "r1", "", ["x", "y"])
         settings_store.rename_tag(data, "y", "x")
         self.assertEqual(settings_store.get_note(data, "r1")["tags"], ["x"])
+
+    def test_a_save_round_trips_through_sqlite(self):
+        data = settings_store.load_data()
+        settings_store.set_note(data, "r1", "kept", ["tag"])
+        settings_store.save_data(data)
+        reloaded = settings_store.load_data()
+        self.assertEqual(reloaded["records"]["r1"]["tags"], ["tag"])
+        self.assertFalse(os.path.exists(self.data_path), "data.json must not be written any more")
+        self.assertTrue(os.path.exists(os.path.join(settings_store.config_dir(), "library.sqlite3")))
 
     def test_config_holds_sync_settings_but_no_records(self):
         config = settings_store.load_config()

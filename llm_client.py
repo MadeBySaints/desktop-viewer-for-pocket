@@ -396,9 +396,9 @@ def _friendly_http_error(provider, status, message):
 # ---------- request shapes ----------
 
 
-def _gemini_payload(model, prompt, effort):
+def _gemini_payload(model, prompt, effort, system=SYSTEM_RULES):
     return {
-        "systemInstruction": {"parts": [{"text": SYSTEM_RULES}]},
+        "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": effort["temperature"],
@@ -407,30 +407,30 @@ def _gemini_payload(model, prompt, effort):
     }
 
 
-def _anthropic_payload(model, prompt, effort):
+def _anthropic_payload(model, prompt, effort, system=SYSTEM_RULES):
     # No temperature: newer Anthropic API versions reject it outright.
     return {
         "model": model,
         "max_tokens": effort["max_tokens"],
-        "system": SYSTEM_RULES,
+        "system": system,
         "messages": [{"role": "user", "content": prompt}],
     }
 
 
-def _openai_responses_payload(model, prompt, effort):
+def _openai_responses_payload(model, prompt, effort, system=SYSTEM_RULES):
     return {
         "model": model,
-        "instructions": SYSTEM_RULES,
+        "instructions": system,
         "input": prompt,
         "max_output_tokens": effort["max_tokens"],
     }
 
 
-def _chat_payload(model, prompt, effort, *, temperature=True, token_field="max_tokens"):
+def _chat_payload(model, prompt, effort, *, temperature=True, token_field="max_tokens", system=SYSTEM_RULES):
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_RULES},
+            {"role": "system", "content": system},
             {"role": "user", "content": prompt},
         ],
         token_field: effort["max_tokens"],
@@ -491,95 +491,31 @@ def _responses_text(data):
 # ---------- public entry points ----------
 
 
-def breakdown_summary(config, content, timeout=120):
+def _empty_answer(provider):
+    return LLMError(
+        f"{provider} returned an empty answer. Try again, or pick a different model "
+        "in Settings -> AI Breakdown.",
+        0,
+        provider,
+    )
+
+
+def breakdown_summary(config, content, timeout=120, on_delta=None, cancel=None):
     """Ask the configured provider for a breakdown of `content`.
 
-    Raises LLMError with a message that is safe to show the user; never
-    returns an empty string.
+    With `on_delta`, the answer is streamed: each new piece of text is passed
+    to the callback as it arrives. Raises LLMError with a message that is safe
+    to show the user; never returns an empty string.
     """
     spec = resolve(config)
     effort = EFFORTS[spec["effort"]]
-    provider = spec["label"]
     prompt = build_prompt(content, spec["effort"], include_rules=spec["provider"] == "local")
-
-    if spec["kind"] == "gemini":
-        url = (
-            f"{GEMINI_API_BASE}/models/{urllib.parse.quote(spec['model'])}:generateContent"
-            f"?key={urllib.parse.quote(spec['api_key'])}"
-        )
-        data = _request_json(
-            url,
-            _gemini_payload(spec["model"], prompt, effort),
-            timeout=timeout,
-            provider=provider,
-        )
-        text = _gemini_text(data)
-    elif spec["kind"] == "anthropic":
-        data = _request_json(
-            f"{ANTHROPIC_API_BASE}/messages",
-            _anthropic_payload(spec["model"], prompt, effort),
-            headers={
-                "x-api-key": spec["api_key"],
-                "anthropic-version": ANTHROPIC_VERSION,
-            },
-            timeout=timeout,
-            provider=provider,
-        )
-        text = _anthropic_text(data)
-    elif spec["provider"] == "openai":
-        data = _openai_completion(spec, prompt, effort, timeout)
-        text = data
-    else:
-        base = spec["base_url"] or DEFAULT_LOCAL_BASE
-        headers = {}
-        if spec["api_key"]:
-            headers["authorization"] = f"Bearer {spec['api_key']}"
-        data = _request_json(
-            f"{base}/chat/completions",
-            _chat_payload(spec["model"], prompt, effort),
-            headers=headers,
-            timeout=timeout,
-            provider=provider,
-        )
-        text = _chat_text(data)
-
-    if not text.strip():
-        raise LLMError(
-            f"{provider} returned an empty answer. Try again, or pick a different model "
-            "in Settings -> AI Breakdown.",
-            0,
-            provider,
-        )
-    return text.strip()
-
-
-def _openai_completion(spec, prompt, effort, timeout):
-    """OpenAI gets the Responses API first (what current models are built for),
-    falling back to Chat Completions for older keys/models."""
-    headers = {"authorization": f"Bearer {spec['api_key']}"}
-    try:
-        data = _request_json(
-            f"{OPENAI_API_BASE}/responses",
-            _openai_responses_payload(spec["model"], prompt, effort),
-            headers=headers,
-            timeout=timeout,
-            provider=spec["label"],
-            retries=0,
-        )
-        return _responses_text(data)
-    except LLMError as exc:
-        if exc.status != 404:
-            raise
-    data = _request_json(
-        f"{OPENAI_API_BASE}/chat/completions",
-        _chat_payload(
-            spec["model"], prompt, effort, temperature=False, token_field="max_completion_tokens"
-        ),
-        headers=headers,
-        timeout=timeout,
-        provider=spec["label"],
+    text = _complete(
+        spec, prompt, SYSTEM_RULES, effort, timeout, on_delta=on_delta, cancel=cancel
     )
-    return _chat_text(data)
+    if not text.strip():
+        raise _empty_answer(spec["label"])
+    return text.strip()
 
 
 def list_models(config, timeout=20):
@@ -647,3 +583,321 @@ def check(config, timeout=20):
     if not models:
         return f"{spec['label']}: the key works, but no models were listed.", models
     return f"{spec['label']}: connected, {len(models)} model(s) available.", models
+
+
+# ---------- streaming ----------
+
+
+class Cancelled(Exception):
+    """Raised when the user cancels a stream; not an error worth showing."""
+
+
+def _extract_text(kind, data):
+    if kind == "gemini":
+        return _gemini_text(data)
+    if kind == "anthropic":
+        return _anthropic_text(data)
+    if kind == "responses":
+        return _responses_text(data)
+    return _chat_text(data)
+
+
+def _stream_delta(kind, data):
+    """The text a single server-sent event contributes, if any."""
+    if not isinstance(data, dict):
+        return ""
+    if kind == "gemini":
+        return _gemini_text(data)
+    if kind == "anthropic":
+        if data.get("type") != "content_block_delta":
+            return ""
+        delta = data.get("delta")
+        return delta.get("text") or "" if isinstance(delta, dict) else ""
+    if kind == "responses":
+        if data.get("type") not in ("response.output_text.delta", "response.text.delta"):
+            return ""
+        delta = data.get("delta")
+        return delta if isinstance(delta, str) else ""
+    choices = data.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return ""
+    delta = choices[0].get("delta")
+    content = delta.get("content") if isinstance(delta, dict) else None
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    if isinstance(content, str):
+        return content
+    return choices[0].get("text") or ""
+
+
+def _stream_request(url, payload, headers, provider, timeout=120, retries=2):
+    """Open a streaming POST, retrying only failures that happen before any
+    text arrives (once the stream is open a retry would duplicate content)."""
+    data = json.dumps(payload).encode("utf-8")
+    merged = {"content-type": "application/json", "accept": "text/event-stream"}
+    merged.update(headers or {})
+    last_error = None
+    for attempt in range(retries + 1):
+        request = urllib.request.Request(url, data=data, method="POST", headers=merged)
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            message = _error_message(raw)
+            if exc.code in _RETRY_STATUSES and attempt < retries:
+                last_error = _friendly_http_error(provider, exc.code, message)
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise _friendly_http_error(provider, exc.code, message) from None
+        except urllib.error.URLError as exc:
+            reason = getattr(exc, "reason", exc)
+            raise LLMError(
+                f"{provider}: could not reach the server ({reason}). Check your connection "
+                "and the address in Settings -> AI Breakdown.",
+                0,
+                provider,
+            ) from None
+        except TimeoutError:
+            raise LLMError(f"{provider}: the request timed out.", 0, provider) from None
+    raise last_error or LLMError(f"{provider}: the request failed.", 0, provider)
+
+
+def _stream_text(response, kind, provider, on_delta, cancel):
+    """Read server-sent events, calling `on_delta(piece)` as text arrives.
+
+    Some OpenAI-compatible servers ignore `stream` and answer with one JSON
+    document; that shape is accepted too rather than reported as an empty
+    answer.
+    """
+    if cancel is not None and cancel.is_set():
+        raise Cancelled()
+    content_type = ""
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        try:
+            content_type = headers.get_content_type()
+        except AttributeError:
+            content_type = ""
+    if content_type and "event-stream" not in content_type:
+        raw = response.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise LLMError(f"{provider}: the server did not return JSON.", 0, provider) from None
+        text = _extract_text(kind, data)
+        if text:
+            on_delta(text)
+        return text
+
+    pieces = []
+    for raw in response:
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
+        line = raw.decode("utf-8", errors="replace").strip()
+        if not line.startswith("data:"):
+            continue
+        body = line[5:].strip()
+        if body == "[DONE]":
+            break
+        try:
+            data = json.loads(body)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("error"):
+            raise LLMError(
+                f"{provider}: the provider reported an error: {_error_message(body)}",
+                0,
+                provider,
+            )
+        piece = _stream_delta(kind, data)
+        if piece:
+            pieces.append(piece)
+            on_delta(piece)
+    return "".join(pieces)
+
+
+# ---------- shared request shapes ----------
+
+
+def _complete(spec, prompt, system, effort, timeout, on_delta=None, cancel=None):
+    """Run one completion on whichever provider `spec` names.
+
+    Without `on_delta` this is a normal request. With it, every provider's
+    streaming dialect is used and each text delta is passed through.
+    """
+    streaming = on_delta is not None
+    provider = spec["label"]
+
+    if spec["kind"] == "gemini":
+        action = "streamGenerateContent?alt=sse" if streaming else "generateContent"
+        url = (
+            f"{GEMINI_API_BASE}/models/{urllib.parse.quote(spec['model'])}:{action}"
+            f"{'&' if streaming else '?'}key={urllib.parse.quote(spec['api_key'])}"
+        )
+        payload = _gemini_payload(spec["model"], prompt, effort, system)
+        if streaming:
+            with _stream_request(url, payload, {}, provider, timeout) as response:
+                return _stream_text(response, "gemini", provider, on_delta, cancel)
+        return _gemini_text(_request_json(url, payload, timeout=timeout, provider=provider))
+
+    if spec["kind"] == "anthropic":
+        headers = {"x-api-key": spec["api_key"], "anthropic-version": ANTHROPIC_VERSION}
+        payload = _anthropic_payload(spec["model"], prompt, effort, system)
+        if streaming:
+            payload["stream"] = True
+            with _stream_request(
+                f"{ANTHROPIC_API_BASE}/messages", payload, headers, provider, timeout
+            ) as response:
+                return _stream_text(response, "anthropic", provider, on_delta, cancel)
+        return _anthropic_text(
+            _request_json(
+                f"{ANTHROPIC_API_BASE}/messages",
+                payload,
+                headers=headers,
+                timeout=timeout,
+                provider=provider,
+            )
+        )
+
+    if spec["provider"] == "openai":
+        headers = {"authorization": f"Bearer {spec['api_key']}"}
+        responses = _openai_responses_payload(spec["model"], prompt, effort, system)
+        if streaming:
+            responses["stream"] = True
+            try:
+                response = _stream_request(
+                    f"{OPENAI_API_BASE}/responses", responses, headers, provider, timeout, retries=0
+                )
+            except LLMError as exc:
+                if exc.status != 404:
+                    raise
+            else:
+                with response:
+                    return _stream_text(response, "responses", provider, on_delta, cancel)
+        else:
+            try:
+                return _responses_text(
+                    _request_json(
+                        f"{OPENAI_API_BASE}/responses",
+                        responses,
+                        headers=headers,
+                        timeout=timeout,
+                        provider=provider,
+                        retries=0,
+                    )
+                )
+            except LLMError as exc:
+                if exc.status != 404:
+                    raise
+        chat = _chat_payload(
+            spec["model"],
+            prompt,
+            effort,
+            temperature=False,
+            token_field="max_completion_tokens",
+            system=system,
+        )
+        if streaming:
+            chat["stream"] = True
+            with _stream_request(
+                f"{OPENAI_API_BASE}/chat/completions", chat, headers, provider, timeout
+            ) as response:
+                return _stream_text(response, "chat", provider, on_delta, cancel)
+        return _chat_text(
+            _request_json(
+                f"{OPENAI_API_BASE}/chat/completions",
+                chat,
+                headers=headers,
+                timeout=timeout,
+                provider=provider,
+            )
+        )
+
+    base = spec["base_url"] or DEFAULT_LOCAL_BASE
+    headers = {}
+    if spec["api_key"]:
+        headers["authorization"] = f"Bearer {spec['api_key']}"
+    payload = _chat_payload(spec["model"], prompt, effort, system=system)
+    if streaming:
+        payload["stream"] = True
+        with _stream_request(
+            f"{base}/chat/completions", payload, headers, provider, timeout
+        ) as response:
+            return _stream_text(response, "chat", provider, on_delta, cancel)
+    return _chat_text(
+        _request_json(
+            f"{base}/chat/completions",
+            payload,
+            headers=headers,
+            timeout=timeout,
+            provider=provider,
+        )
+    )
+
+
+# ---------- ask your library ----------
+
+# Answering a question is a different job from writing a breakdown: shorter
+# budget, lower temperature, and the citation rules from ask.ASK_SYSTEM.
+ASK_EFFORT = {"max_tokens": 1200, "temperature": 0.2}
+
+
+def ask_library(config, question, passages, timeout=120, on_delta=None, cancel=None):
+    """Answer a question from ranked passages, citing them by number."""
+    import ask
+
+    spec = resolve(config)
+    chosen = ask.select_passages(passages)
+    if not chosen:
+        raise LLMError(
+            "Nothing in your library matched that question. Try different words, or open a "
+            "recording first so it gets indexed.",
+            0,
+            spec["label"],
+        )
+    prompt = ask.build_prompt(question, chosen)
+    if spec["provider"] == "local":
+        # Some local chat templates drop the system message, so the rules go in
+        # the user turn as well (same reason the breakdown prompt does it).
+        prompt = f"{ask.ASK_SYSTEM}\n\n{prompt}"
+    text = _complete(
+        spec, prompt, ask.ASK_SYSTEM, ASK_EFFORT, timeout, on_delta=on_delta, cancel=cancel
+    )
+    if not text.strip():
+        raise _empty_answer(spec["label"])
+    return text.strip(), chosen
+
+
+# ---------- long transcripts ----------
+
+CHUNK_RULES = """You condense one part of a longer recording transcript. These rules are not optional:
+1. Reply with plain bullets only - no preamble, no headings, no closing remark.
+2. Keep concrete facts: names, numbers, dates, amounts, decisions and action items, exactly as written.
+3. At most 8 bullets, at most 150 words. Never invent content that is not in the part.
+4. Write in the same language as the transcript."""
+
+CHUNK_TASK = """Condense part {index} of {total} of a recording transcript.
+
+Transcript part:
+---
+{content}
+---
+"""
+
+CHUNK_EFFORT = {"max_tokens": 700, "temperature": 0.2}
+
+
+def summarize_chunk(config, chunk, index=1, total=1, timeout=90):
+    """Map step for a long recording: condense one transcript part.
+
+    The result is fed to the normal breakdown prompt together with the other
+    parts, so the final answer keeps the three-section shape the app expects.
+    """
+    spec = resolve(config)
+    prompt = CHUNK_TASK.format(index=index, total=total, content=chunk)
+    if spec["provider"] == "local":
+        prompt = f"{CHUNK_RULES}\n\n{prompt}"
+    text = _complete(spec, prompt, CHUNK_RULES, CHUNK_EFFORT, timeout)
+    if not text.strip():
+        raise _empty_answer(spec["label"])
+    return text.strip()
