@@ -1,0 +1,30 @@
+# Self-hosted sync for Desktop Viewer for Pocket.
+#
+#   cp .env.example .env            # then put a real SYNC_TOKEN in .env
+#   docker compose -f sync_server/compose.yml up -d --build
+#
+# Point a Cloudflare Tunnel public hostname at http://localhost:8080 (the
+# published port below), or attach the tunnel container to this network and
+# use http://pocket-sync:8080. See the "Cloud sync" section of README.md.
+
+services:
+  pocket-sync:
+    build:
+      context: ..
+      dockerfile: sync_server/Dockerfile
+    image: pocket-sync:latest
+    container_name: pocket-sync
+    restart: unless-stopped
+    init: true
+    environment:
+      SYNC_TOKEN: "${SYNC_TOKEN:?create sync_server/.env with a token from openssl rand -hex 32}"
+      # Optional: one token per device, e.g. "laptop:abc...,desktop:def...".
+      SYNC_TOKENS: "${SYNC_TOKENS:-}"
+    volumes:
+      - pocket-sync-data:/data
+    ports:
+      # Loopback only: the tunnel reaches it locally, nothing else can.
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  pocket-sync-data:

@@ -28,6 +28,28 @@ class GeminiAPIError(RuntimeError):
         self.status = status
 
 
+def check_key(api_key, timeout=15):
+    """Cheap validation for Settings: list models rather than spend a
+    generation. Returns the number of models the key can see."""
+    url = f"{API_BASE}?key={urllib.parse.quote(api_key)}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            message = json.loads(raw).get("error", {}).get("message", raw)
+        except json.JSONDecodeError:
+            message = raw
+        raise GeminiAPIError(e.code, message.strip()[:200]) from None
+    except urllib.error.URLError as e:
+        raise GeminiAPIError(0, str(e.reason)) from None
+    models = data.get("models") if isinstance(data, dict) else None
+    if not models:
+        raise GeminiAPIError(0, "the key is valid but no models are available")
+    return len(models)
+
+
 def breakdown_summary(api_key, model, content, timeout=60):
     prompt = BREAKDOWN_PROMPT.format(content=content)
     url = f"{API_BASE}/{model}:generateContent?key={urllib.parse.quote(api_key)}"

@@ -7,41 +7,73 @@ reinstalled/updated exe) don't lose their settings.
 
 Windows: %APPDATA%\\DesktopViewerForPocket\\
 Other:   ~/.config/DesktopViewerForPocket/
+
+Data files start at schema version 2, where notes/tags/hidden state live in a
+single `records` map keyed by recording id (see sync_client.py for the record
+shape). Version 1 files, which kept a `hidden` list plus a `notes` map, are
+migrated on load.
 """
 import json
 import os
+import shutil
 import sys
+
+import secretbox
+from sync_client import blank_record, now_ts
 
 APP_NAME = "DesktopViewerForPocket"
 
 _CONFIG_DEFAULTS = {
     "pocket_api_key": "",
+    # Which assistant answers "Break Down Further". See llm_client.PROVIDERS.
+    "llm_provider": "gemini",
+    "llm_model": "",  # empty means the provider's default
+    "llm_effort": "balanced",
+    "llm_base_url": "",  # only used by the local/self-hosted provider
+    "llm_custom_base_url": "",  # only used by "Other provider (bring your own)"
     "gemini_api_key": "",
-    "gemini_model": "gemini-flash-latest",
+    "gemini_model": "gemini-flash-latest",  # pre-provider field, still read
+    "openai_api_key": "",
+    "anthropic_api_key": "",
+    "deepseek_api_key": "",
+    "local_api_key": "",
+    "custom_api_key": "",
+    "sync_url": "",
+    "sync_token": "",
+    "theme": "dark",
+    "font_size": 10,
 }
 
-_DATA_DEFAULTS = {
-    "hidden": [],   # list of recording ids
-    "notes": {},    # recording id -> {"note": str, "tags": [str]}
-}
+# Stored encrypted with DPAPI on Windows (see secretbox.py); never synced.
+_SECRET_FIELDS = (
+    "pocket_api_key",
+    "gemini_api_key",
+    "openai_api_key",
+    "anthropic_api_key",
+    "deepseek_api_key",
+    "local_api_key",
+    "sync_token",
+)
 
 
-def _config_dir():
+def config_dir():
+    """The per-user directory holding config.json, data.json, the detail cache
+    and logs. Created on demand."""
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    d = os.path.join(base, APP_NAME)
-    os.makedirs(d, exist_ok=True)
-    return d
+    directory = os.path.join(base, APP_NAME)
+    os.makedirs(directory, exist_ok=True)
+    return directory
 
 
 def _config_path():
-    return os.path.join(_config_dir(), "config.json")
+    return os.path.join(config_dir(), "config.json")
 
 
 def _data_path():
-    return os.path.join(_config_dir(), "data.json")
+    return os.path.join(config_dir(), "data.json")
 
 
 def _load(path, defaults):
@@ -61,24 +93,165 @@ def _save(path, obj):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=2)
+    # Keep one generation back: notes and tags live in this file and a crash
+    # mid-write, or a bad sync, should not be unrecoverable.
+    try:
+        if os.path.exists(path):
+            shutil.copyfile(path, path + ".bak")
+    except OSError:
+        pass
     os.replace(tmp, path)
 
 
+def _blank_data():
+    return {"version": 2, "records": {}, "lastSyncRev": 0}
+
+
+def _migrate(data):
+    """Upgrade a loaded data.json to schema 2. Old keys are dropped, since the
+    records map is now the single source of truth."""
+    if data.get("version") == 2 and isinstance(data.get("records"), dict):
+        return data
+    migrated = _blank_data()
+    migrated["lastSyncRev"] = int(data.get("lastSyncRev") or 0)
+    records = migrated["records"]
+
+    for rec_id in data.get("hidden") or []:
+        if isinstance(rec_id, str):
+            # No timestamp: pre-sync data should lose to any real later edit.
+            records.setdefault(rec_id, blank_record())["hidden"] = True
+
+    notes = data.get("notes") or {}
+    if isinstance(notes, dict):
+        for rec_id, note in notes.items():
+            if not isinstance(rec_id, str) or not isinstance(note, dict):
+                continue
+            record = records.setdefault(rec_id, blank_record())
+            record["note"] = note.get("note") or ""
+            record["tags"] = [str(t) for t in (note.get("tags") or [])]
+    return migrated
+
+
 def load_config():
-    return _load(_config_path(), _CONFIG_DEFAULTS)
+    cfg = _load(_config_path(), _CONFIG_DEFAULTS)
+    for field in _SECRET_FIELDS:
+        if isinstance(cfg.get(field), str):
+            cfg[field] = secretbox.unprotect(cfg[field])
+    return cfg
 
 
 def save_config(cfg):
     merged = dict(_CONFIG_DEFAULTS)
     merged.update(cfg)
+    for field in _SECRET_FIELDS:
+        if isinstance(merged.get(field), str):
+            merged[field] = secretbox.protect(merged[field])
     _save(_config_path(), merged)
 
 
 def load_data():
-    return _load(_data_path(), _DATA_DEFAULTS)
+    if not os.path.exists(_data_path()):
+        return _blank_data()
+    try:
+        with open(_data_path(), "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return _blank_data()
+    if not isinstance(loaded, dict):
+        return _blank_data()
+    data = _migrate(loaded)
+    data["lastSyncRev"] = int(data.get("lastSyncRev") or 0)
+    return data
 
 
 def save_data(data):
-    merged = dict(_DATA_DEFAULTS)
-    merged.update(data)
-    _save(_data_path(), merged)
+    data["version"] = 2
+    _save(_data_path(), data)
+
+
+# ---------- record accessors ----------
+# Notes, tags and hidden state all live in data["records"][recording id], so
+# every write goes through one place and carries the timestamp the sync
+# server needs to resolve conflicts.
+
+
+def get_record(data, rec_id):
+    record = (data.get("records") or {}).get(rec_id)
+    return record if isinstance(record, dict) else {}
+
+
+def is_hidden(data, rec_id):
+    return bool(get_record(data, rec_id).get("hidden"))
+
+
+def get_note(data, rec_id):
+    record = get_record(data, rec_id)
+    return {"note": record.get("note") or "", "tags": list(record.get("tags") or [])}
+
+
+def _record_for_update(data, rec_id):
+    records = data.setdefault("records", {})
+    record = dict(records.get(rec_id) or blank_record())
+    records[rec_id] = record
+    return record
+
+
+def set_hidden(data, rec_id, hidden):
+    record = _record_for_update(data, rec_id)
+    record["hidden"] = bool(hidden)
+    record["hiddenAt"] = now_ts()
+
+
+def set_note(data, rec_id, note, tags):
+    """Store a note. Clearing both note and tags keeps the record (with a
+    timestamp) so the deletion propagates to other devices on next sync."""
+    record = _record_for_update(data, rec_id)
+    record["note"] = note or ""
+    record["tags"] = [str(t) for t in (tags or [])]
+    record["noteAt"] = now_ts()
+
+
+def get_breakdown(data, rec_id):
+    return get_record(data, rec_id).get("breakdown") or ""
+
+
+def set_breakdown(data, rec_id, text):
+    """Store a generated AI breakdown so it survives reselecting the recording,
+    a refresh, and a restart (and syncs, since it is part of the record)."""
+    record = _record_for_update(data, rec_id)
+    record["breakdown"] = text or ""
+    record["breakdownAt"] = now_ts()
+
+
+# ---------- tags ----------
+
+
+def all_tags(data):
+    """{tag: number of recordings using it}, most used first."""
+    counts = {}
+    for record in (data.get("records") or {}).values():
+        for tag in (record or {}).get("tags") or []:
+            counts[tag] = counts.get(tag, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0].lower())))
+
+
+def rename_tag(data, old, new):
+    """Rename (or, with an empty `new`, remove) a tag everywhere it is used.
+
+    Stamps noteAt so the change syncs and wins over an older copy on another
+    device. Returns the number of recordings changed."""
+    new = (new or "").strip()
+    changed = 0
+    for record in (data.get("records") or {}).values():
+        tags = list((record or {}).get("tags") or [])
+        if old not in tags:
+            continue
+        replacement = []
+        for tag in tags:
+            tag = new if tag == old else tag
+            if tag and tag not in replacement:
+                replacement.append(tag)
+        record["tags"] = replacement
+        record["noteAt"] = now_ts()
+        changed += 1
+    return changed

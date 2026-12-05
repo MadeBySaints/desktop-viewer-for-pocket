@@ -12,12 +12,14 @@ handles and how.
 
 ## What the App stores
 
-- **API keys** (your Pocket API key, and optionally a Google Gemini API key) are stored
-  locally on your computer at `%APPDATA%\DesktopViewerForPocket\config.json`. They are never
-  sent anywhere except directly to Pocket's API (`public.heypocketai.com`) and, if you use the
-  AI breakdown feature, directly to Google's Gemini API (`generativelanguage.googleapis.com`).
-- **Notes, tags, and hidden-recording preferences** you create in the App are stored locally
-  at `%APPDATA%\DesktopViewerForPocket\data.json`.
+- **API keys** (your Pocket API key, plus a key for whichever AI provider you choose) are stored
+  locally on your computer at `%APPDATA%\DesktopViewerForPocket\config.json`. On Windows they
+  are encrypted with DPAPI, which ties them to your user account, so a copied file does not
+  reveal them. They are never sent anywhere except directly to Pocket's API
+  (`public.heypocketai.com`) and to the AI provider you selected in Settings.
+- **Notes, tags, hidden state and AI breakdowns** are stored in `data.json` in the same folder,
+  with a one-generation backup (`data.json.bak`). They are sent only to a sync server you host
+  yourself, and only if you configure one.
 - **Exported files** (summaries, transcripts, mind maps, notes, raw data) are written only to
   a location you choose or the default `Documents\Desktop Viewer for Pocket Exports\` folder.
 
@@ -27,23 +29,31 @@ services listed above, which you have explicitly configured with your own creden
 ## Third-party services
 
 The App is an independent client and is not affiliated with, endorsed by, or officially
-connected to Pocket AI or Google. Your use of those services through this App is subject to
-their own terms and privacy policies:
+connected to Pocket AI or any AI provider. Your use of those services through this App is
+subject to their own terms and privacy policies:
 
 - Pocket AI: see [heypocketai.com](https://heypocketai.com)
-- Google Gemini API: see [Google's privacy policy](https://policies.google.com/privacy) and
+- Google Gemini API: [Google's privacy policy](https://policies.google.com/privacy) and
   [Gemini API terms](https://ai.google.dev/gemini-api/terms)
+- OpenAI: [openai.com/policies](https://openai.com/policies)
+- Anthropic: [anthropic.com/legal/privacy](https://www.anthropic.com/legal/privacy)
+- DeepSeek: [deepseek.com/privacy](https://www.deepseek.com/privacy)
+- A model running on your own machine (Ollama, LM Studio, llama.cpp, vLLM) talks only to the
+  address you enter; nothing goes to a third party.
+- Any other OpenAI-compatible provider you add under **Other provider (bring your own)** talks
+  only to the base URL you enter, under that provider's own terms and privacy policy.
 
 ## Data the App does NOT collect
 
 The App does not include analytics, telemetry, crash reporting, or any network calls other
-than the direct API calls described above. The developer has no access to your recordings,
-API keys, notes, or exported files.
+than the direct API calls described above and the optional sync server you configure yourself.
+The developer has no access to your recordings, API keys, notes, or exported files.
 
 ## Uninstalling
 
 Uninstalling the App does not automatically delete `%APPDATA%\DesktopViewerForPocket\` or your
 exported files — remove these manually if you want your locally stored data fully deleted.
+Notes you chose to sync live on a server you operate; uninstalling the App does not touch it.
 
 ## Contact
 

@@ -16,3 +16,10 @@ export_debug.txt
 theme_debug.txt
 sandbox_test_from_bash.txt
 _*.py
+
+# Source handoff folder/zip for continuing work on another machine
+handoff/
+
+# Self-hosted sync server: the token lives only in .env on the server
+sync_server/.env
+sync_server/data/

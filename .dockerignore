@@ -1,0 +1,10 @@
+.git
+handoff
+__pycache__
+*.pyc
+*.spec
+build
+dist
+msix
+sync_server/data
+sync_server/.env
