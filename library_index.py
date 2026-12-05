@@ -12,10 +12,13 @@ the record store, so a corrupt file is thrown away rather than repaired. It
 lives in its own `index.sqlite3`, separate from `library.sqlite3`, so clearing
 it can never touch a note.
 """
+import hashlib
+import json
 import os
 import re
 import sqlite3
 import threading
+from datetime import datetime, timezone
 
 CHUNK_CHARS = 1200
 OVERLAP_CHARS = 150
@@ -74,6 +77,25 @@ def split_chunks(text, limit=CHUNK_CHARS, overlap=OVERLAP_CHARS):
     if current:
         chunks.append(current)
     return chunks
+
+
+def fingerprint(detail, title="", recorded_at="", note=""):
+    """What makes a recording's index entry current.
+
+    Startup indexing used to re-chunk every cached recording on every launch.
+    Hashing the inputs it chunks from lets an unchanged recording be skipped in
+    one comparison instead.
+    """
+    digest = hashlib.sha256()
+    for part in (
+        title or "",
+        recorded_at or "",
+        note or "",
+        json.dumps(detail or {}, sort_keys=True, default=str),
+    ):
+        digest.update(str(part).encode("utf-8"))
+        digest.update(b"\x00")
+    return digest.hexdigest()
 
 
 def build_match(query):
@@ -142,6 +164,12 @@ class LibraryIndex:
             " UNIQUE(recording_id, kind, ord))"
         )
         self._db.execute("CREATE INDEX IF NOT EXISTS chunks_by_recording ON chunks(recording_id)")
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS indexed ("
+            " recording_id TEXT PRIMARY KEY,"
+            " fingerprint TEXT NOT NULL,"
+            " indexed_at TEXT NOT NULL DEFAULT '')"
+        )
         try:
             self._db.execute(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5("
@@ -195,18 +223,32 @@ class LibraryIndex:
             sources.append(("note", "Your note", note))
         return sources
 
-    def index_recording(self, recording_id, detail, title="", recorded_at="", note=""):
-        """Replace every passage for one recording. Returns how many it stored."""
+    def index_recording(self, recording_id, detail, title="", recorded_at="", note="", force=False):
+        """Replace every passage for one recording, unless nothing changed.
+
+        Returns how many passages were stored; 0 means "already current", which
+        is what makes a startup backfill incremental.
+        """
         if not recording_id:
             return 0
+        recording_id = str(recording_id)
+        stamp = fingerprint(detail, title, recorded_at, note)
+        with self._lock:
+            if not force:
+                row = self._db.execute(
+                    "SELECT fingerprint FROM indexed WHERE recording_id = ?", (recording_id,)
+                ).fetchone()
+                if row and row[0] == stamp:
+                    return 0
+
         rows = []
         for kind, heading, text in self._sources(detail, note):
             for ord_, chunk in enumerate(split_chunks(text)):
                 rows.append(
-                    (str(recording_id), kind, ord_, f"{heading}: {title}".strip(": "), chunk, recorded_at or "")
+                    (recording_id, kind, ord_, f"{heading}: {title}".strip(": "), chunk, recorded_at or "")
                 )
         with self._lock:
-            self._db.execute("DELETE FROM chunks WHERE recording_id = ?", (str(recording_id),))
+            self._db.execute("DELETE FROM chunks WHERE recording_id = ?", (recording_id,))
             if rows:
                 self._db.executemany(
                     "INSERT OR REPLACE INTO chunks"
@@ -214,6 +256,12 @@ class LibraryIndex:
                     " VALUES (?, ?, ?, ?, ?, ?)",
                     rows,
                 )
+            self._db.execute(
+                "INSERT INTO indexed (recording_id, fingerprint, indexed_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(recording_id) DO UPDATE SET"
+                " fingerprint = excluded.fingerprint, indexed_at = excluded.indexed_at",
+                (recording_id, stamp, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
             self._db.commit()
         return len(rows)
 
@@ -230,12 +278,16 @@ class LibraryIndex:
             self._db.executemany(
                 "DELETE FROM chunks WHERE recording_id = ?", [(rec,) for rec in stale]
             )
+            self._db.executemany(
+                "DELETE FROM indexed WHERE recording_id = ?", [(rec,) for rec in stale]
+            )
             self._db.commit()
         return len(stale)
 
     def clear(self):
         with self._lock:
             self._db.execute("DELETE FROM chunks")
+            self._db.execute("DELETE FROM indexed")
             self._db.commit()
 
     # -- reading --

@@ -23,7 +23,9 @@ import sys
 
 import record_store
 import secretbox
-from sync_client import blank_record, now_ts
+from datetime import datetime
+
+from sync_client import FIELD_GROUPS, blank_record, clean_record, now_ts
 
 APP_NAME = "DesktopViewerForPocket"
 
@@ -177,22 +179,63 @@ def _import_legacy_file():
 
 
 def _retire_legacy_file(suffix):
+    """Move the JSON document aside. A second one (the old build writing again)
+    gets its own name instead of overwriting the first archive."""
     target = f"{_data_path()}.{suffix}"
+    if os.path.exists(target):
+        target = f"{target}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     try:
         os.replace(_data_path(), target)
     except OSError:
         pass
 
 
+def _merge_legacy_records(local, legacy):
+    """Fold an older build's records into the SQLite store.
+
+    Only a field whose legacy timestamp is strictly newer wins. Records from
+    before timestamps existed therefore fill gaps instead of erasing notes the
+    user has written since the upgrade - which is what would happen if this
+    reused the sync merge (equal, both-missing timestamps pick the incoming
+    side).
+    """
+    merged = {rec_id: dict(record) for rec_id, record in (local or {}).items()}
+    for rec_id, record in (legacy or {}).items():
+        if not isinstance(rec_id, str) or not rec_id:
+            continue
+        incoming = clean_record(record)
+        current = merged.get(rec_id)
+        if current is None:
+            merged[rec_id] = incoming
+            continue
+        current = clean_record(current)
+        chosen = dict(current)
+        for fields, stamp in FIELD_GROUPS:
+            old, new = current.get(stamp), incoming.get(stamp)
+            if new and (not old or new > old):
+                for field in fields:
+                    chosen[field] = incoming[field]
+                chosen[stamp] = new
+        merged[rec_id] = chosen
+    return merged
+
+
 def load_data():
     """Load records from SQLite, importing a legacy data.json on first run."""
     store = record_store.RecordStore(_db_path())
     try:
-        if store.is_empty():
-            legacy = _import_legacy_file()
-            if legacy is not None:
-                store.save_all(legacy.get("records") or {})
-                store.set_meta("lastSyncRev", int(legacy.get("lastSyncRev") or 0))
+        # Applied whenever the file exists, not just on an empty store: the
+        # released build still writes data.json, and alternating between the
+        # two would otherwise leave notes behind in a file nobody reads again.
+        legacy = _import_legacy_file()
+        if legacy is not None:
+            stored = store.load_all()
+            merged = _merge_legacy_records(stored, legacy.get("records") or {})
+            if merged != stored:
+                store.save_all(merged)
+            legacy_rev = int(legacy.get("lastSyncRev") or 0)
+            if legacy_rev > int(store.get_meta("lastSyncRev", 0) or 0):
+                store.set_meta("lastSyncRev", legacy_rev)
         data = _blank_data()
         data["records"] = store.load_all()
         try:

@@ -50,6 +50,15 @@ class ConfigStorageTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(settings_store.config_dir(), "data.json")))
         self.assertTrue(os.path.exists(os.path.join(settings_store.config_dir(), "library.sqlite3")))
 
+    def test_a_corrupt_library_database_is_moved_aside_instead_of_blocking_startup(self):
+        settings_store.config_dir()
+        path = os.path.join(settings_store.config_dir(), "library.sqlite3")
+        with open(path, "wb") as handle:
+            handle.write(b"not a database" * 200)
+        self.assertEqual(settings_store.load_data()["records"], {})
+        damaged = [name for name in os.listdir(settings_store.config_dir()) if ".corrupt-" in name]
+        self.assertTrue(damaged, "the damaged file must be kept, not deleted")
+
     def test_font_size_default_is_a_number(self):
         self.assertIsInstance(settings_store.load_config()["font_size"], int)
 

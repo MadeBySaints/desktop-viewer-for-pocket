@@ -56,8 +56,8 @@ class CitationParsingTests(unittest.TestCase):
     def test_cited_numbers_are_unique_and_ordered(self):
         self.assertEqual(ask.cited_numbers("Rent rises [2] and legal signs [1], see [2]."), [2, 1])
 
-    def test_plain_answer_drops_markers(self):
-        self.assertEqual(ask.plain_answer("Rent rises [2]."), "Rent rises .")
+    def test_markers_are_found_in_running_text(self):
+        self.assertEqual(ask.cited_numbers("No citation here."), [])
 
 
 if __name__ == "__main__":

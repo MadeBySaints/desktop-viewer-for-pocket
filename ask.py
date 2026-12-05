@@ -93,7 +93,6 @@ def citations(passages):
 
 
 _CITATION = re.compile(r"\[(\d{1,2})\]")
-_BOLD_HEADING = re.compile(r"\*\*(.+?)\*\*")
 
 
 def cited_numbers(answer):
@@ -105,7 +104,3 @@ def cited_numbers(answer):
             seen.append(number)
     return seen
 
-
-def plain_answer(answer):
-    """Strip the citation markers for text fields (clipboard, notification)."""
-    return _CITATION.sub("", answer or "").strip()

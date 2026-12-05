@@ -21,6 +21,7 @@ import json
 import os
 import sqlite3
 import threading
+from datetime import datetime
 
 DB_FILENAME = "library.sqlite3"
 
@@ -35,7 +36,27 @@ class RecordStore:
             os.makedirs(directory, exist_ok=True)
         self._lock = threading.Lock()
         self._db = None
-        self._open()
+        try:
+            self._open()
+        except sqlite3.DatabaseError:
+            # This file is the only copy of the user's notes, so a corrupt one
+            # must be kept, not replaced: move it aside and start empty so the
+            # app opens and the user can be told where the old file is.
+            self._discard_corrupt_file()
+            self._open()
+
+    def _discard_corrupt_file(self):
+        try:
+            if self._db is not None:
+                self._db.close()
+        except sqlite3.Error:
+            pass
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.replace(self.path + suffix, f"{self.path}{suffix}.corrupt-{stamp}")
+            except OSError:
+                pass
 
     # -- lifecycle --
     def _open(self):

@@ -104,6 +104,31 @@ class IndexTests(unittest.TestCase):
         self.assertEqual({hit["recording_id"] for hit in hits}, {"r1"})
         self.assertEqual(self.index.count()[1], 1)
 
+    def test_an_unchanged_recording_is_not_rechunked(self):
+        self.assertGreater(
+            self.index.index_recording("r1", DETAIL, "Lease call", "2026-02-01"), 0
+        )
+        self.assertEqual(
+            self.index.index_recording("r1", DETAIL, "Lease call", "2026-02-01"), 0,
+            "a matching fingerprint should skip chunking and FTS writes",
+        )
+
+    def test_a_changed_note_or_title_reindexes(self):
+        self.index.index_recording("r1", DETAIL, "Lease call", "2026-02-01", note="ask about the boiler")
+        self.assertGreater(
+            self.index.index_recording("r1", DETAIL, "Lease call", "2026-02-01", note="ask about the furnace"),
+            0,
+        )
+        self.assertEqual([hit["recording_id"] for hit in self.index.search("furnace")], ["r1"])
+        self.assertEqual(self.index.search("boiler"), [])
+
+    def test_a_pruned_recording_indexes_again_if_it_comes_back(self):
+        self.index.index_recording("r1", DETAIL, "Lease call", "2026-02-01")
+        self.index.prune([])
+        self.assertGreater(
+            self.index.index_recording("r1", DETAIL, "Lease call", "2026-02-01"), 0
+        )
+
     def test_prune_drops_recordings_that_left_pocket(self):
         self.index.index_recording("r1", DETAIL)
         self.index.index_recording("r2", DETAIL)

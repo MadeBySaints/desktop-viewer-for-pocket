@@ -558,7 +558,6 @@ class PocketViewer(tk.Tk):
         self._ask_dialog = None
         self._breakdown_running = False
         self._breakdown_cancel = None
-        self._breakdown_recording_id = None
         self._stream_started = False
         self._fetching = set()
         self.text_widgets = []
@@ -1805,7 +1804,6 @@ class PocketViewer(tk.Tk):
             return
 
         self._breakdown_running = True
-        self._breakdown_recording_id = recording_id
         self._breakdown_cancel = threading.Event()
         self._stream_started = False
         self.breakdown_cancel_btn.configure(state=tk.NORMAL)
@@ -1863,7 +1861,6 @@ class PocketViewer(tk.Tk):
         kind, recording_id = message[0], message[1]
         self._breakdown_running = False
         self._breakdown_cancel = None
-        self._breakdown_recording_id = None
         self._stream_started = False
         self.breakdown_cancel_btn.configure(state=tk.DISABLED)
         detail = self._cached_detail(recording_id)
@@ -1871,11 +1868,15 @@ class PocketViewer(tk.Tk):
 
         if kind == "breakdown_done":
             _, _, text, cached = message
-            settings_store.set_breakdown(self.local_data, recording_id, text)
-            settings_store.save_data(self.local_data)
+            # A cache hit usually means the recording already holds this text.
+            # Writing it back would rewrite the whole store and queue a sync for
+            # nothing, so only save when the stored value actually differs.
+            if settings_store.get_breakdown(self.local_data, recording_id) != text:
+                settings_store.set_breakdown(self.local_data, recording_id, text)
+                settings_store.save_data(self.local_data)
+                self._kick_sync()
             if showing and detail:
                 self._render_detail(recording_id, detail)
-            self._kick_sync()
             self.status_var.set(
                 "Loaded the saved breakdown for this model"
                 if cached
@@ -1897,6 +1898,9 @@ class PocketViewer(tk.Tk):
         if self._ask_dialog is not None:
             try:
                 if self._ask_dialog.winfo_exists():
+                    # Opening a citation hides the window so the recording it
+                    # came from is not covered by it.
+                    self._ask_dialog.deiconify()
                     self._ask_dialog.lift()
                     self._ask_dialog.focus_set()
                     return
@@ -1923,6 +1927,11 @@ class PocketViewer(tk.Tk):
         self.tree.focus(recording_id)
         self.tree.see(recording_id)
         self._on_select(None)
+        if self._ask_dialog is not None:
+            try:
+                self._ask_dialog.withdraw()
+            except tk.TclError:
+                pass
         if needle:
             # Wait for the detail to render before highlighting inside it.
             self.after(300, lambda: self._highlight_needle(needle))
@@ -1964,14 +1973,15 @@ class PocketViewer(tk.Tk):
                     continue
                 rec = by_id.get(recording_id) or {}
                 note = (records.get(recording_id) or {}).get("note") or ""
-                self.index.index_recording(
+                # 0 means the fingerprint still matches: nothing was re-chunked.
+                if self.index.index_recording(
                     recording_id,
                     detail,
                     rec.get("title") or "",
                     rec.get("recording_at") or "",
                     note,
-                )
-                indexed += 1
+                ):
+                    indexed += 1
         except Exception as exc:
             applog.get("index").warning("index backfill failed: %s", exc)
         self.result_queue.put(("index_ready", indexed))

@@ -44,7 +44,7 @@ def blank_record():
     }
 
 
-def _clean(record):
+def clean_record(record):
     """Normalise a record that may have arrived from an older file or the wire."""
     if not isinstance(record, dict):
         return blank_record()
@@ -61,7 +61,7 @@ def _clean(record):
 
 
 # Fields that share one timestamp, so they resolve as a group.
-_FIELD_GROUPS = (
+FIELD_GROUPS = (
     (("hidden",), "hiddenAt"),
     (("note", "tags"), "noteAt"),
     (("breakdown",), "breakdownAt"),
@@ -74,9 +74,9 @@ def merge_record(local, remote):
     A field that has never been edited (no timestamp) loses to any real edit,
     which keeps timestamps off pre-upgrade data from beating new changes.
     """
-    local, remote = _clean(local), _clean(remote)
+    local, remote = clean_record(local), clean_record(remote)
     merged = blank_record()
-    for fields, stamp in _FIELD_GROUPS:
+    for fields, stamp in FIELD_GROUPS:
         winner = remote if (remote[stamp] or "") >= (local[stamp] or "") else local
         for field in fields:
             merged[field] = winner[field]
