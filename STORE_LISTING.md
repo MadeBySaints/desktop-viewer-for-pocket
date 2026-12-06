@@ -26,10 +26,15 @@ endorsed by, or officially connected to Pocket AI.
 
 ## What's new in this version
 
-**Version 1.0.0 — Initial release**
+**Version 1.1.0 — Search your library, ask it questions, keep AI answers**
 
 - Browse all your Pocket AI recordings with full summaries, transcripts, and mind maps
-- Local notes and tags on any recording, with search
+- Local notes and tags on any recording, with ranked full-text search across summaries,
+  transcripts, mind maps and notes
+- Ask Your Library: questions answered from your own recordings, with citations that open the
+  source recording
+- AI breakdowns stream as they are written, long recordings are read in parts, and repeat
+  requests are served from a local cache
 - Hide/archive recordings you don't need in your main list
 - AI-generated breakdowns of long summaries, using your own Gemini, OpenAI, Claude, DeepSeek or
   local-model key
@@ -47,6 +52,8 @@ endorsed by, or officially connected to Pocket AI.
 - **Notes that save themselves** — autosave, local undo, and a Markdown preview
 - **Search inside the text** — hits highlighted in the summary, transcript and mind map, stepped
   through with a shortcut
+- **Ask across the library** — grounded answers with numbered citations; double-click a citation
+  to open the recording at the matching phrase
 - **Bulk organizing** — multi-select to tag or hide many recordings at once
 - **Private notes and tags** — your own annotations, stored locally, never synced to Pocket
 - **Hide/archive view** — declutter your list without touching your Pocket account

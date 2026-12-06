@@ -18,15 +18,24 @@ from datetime import datetime, timedelta
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import applog
+import breakdowns
 import content
 import library_export
+import library_index
 import markdown_view
 import settings_store
 import single_instance
-from content import sanitize_filename, unique_path
+import ui_ask
 from detail_cache import DetailCache
 import llm_client
 from pocket_client import PocketAPIError, PocketClient
+from ui_dialogs import (
+    DumpAllDialog,
+    ExportDialog,
+    HistoryDialog,
+    TagEntryDialog,
+    TagManagerDialog,
+)
 from sync_client import SyncClient, SyncError, merge_records
 
 MIN_FONT_SIZE, MAX_FONT_SIZE = 8, 18
@@ -284,7 +293,10 @@ class SettingsDialog(tk.Toplevel):
         )
         ttk.Label(
             frame,
-            text="The server's SYNC_TOKEN. Notes, tags and breakdowns sync; your API keys never do.",
+            text=(
+                "The server's SYNC_TOKEN. Notes, tags and breakdowns sync; your API keys never do. "
+                "The server keeps synced notes as plain text, so host it somewhere you trust."
+            ),
             foreground=self.theme["muted_fg"],
             wraplength=540,
         ).grid(row=8, column=0, sticky=tk.W, pady=(2, 10))
@@ -520,358 +532,7 @@ EXPORT_EXT_OPTIONS = {
     "Raw JSON": [".json", ".txt"],
 }
 
-class ExportDialog(tk.Toplevel):
-    def __init__(self, parent, theme, default_content_key, default_title, get_content_cb, export_root):
-        super().__init__(parent)
-        self.title("Export")
-        self.geometry("440x280")
-        self.resizable(False, False)
-        self.transient(parent)
-        self.configure(bg=theme["bg"])
-        self.grab_set()
-        self.get_content_cb = get_content_cb
-        self.export_root = export_root
 
-        pad = {"padx": 12, "pady": 6}
-
-        ttk.Label(self, text="Content", font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky=tk.W, **pad)
-        self.content_var = tk.StringVar(value=default_content_key)
-        self.content_combo = ttk.Combobox(
-            self, textvariable=self.content_var, values=CONTENT_TYPES, state="readonly", width=18
-        )
-        self.content_combo.grid(row=1, column=0, sticky=tk.W, padx=12)
-        self.content_combo.bind("<<ComboboxSelected>>", self._on_content_change)
-
-        ttk.Label(self, text="File Type", font=("Segoe UI", 9, "bold")).grid(row=0, column=1, sticky=tk.W, **pad)
-        self.ext_var = tk.StringVar(value=EXPORT_EXT_OPTIONS[default_content_key][0])
-        self.ext_combo = ttk.Combobox(
-            self, textvariable=self.ext_var, values=EXPORT_EXT_OPTIONS[default_content_key], state="readonly", width=10
-        )
-        self.ext_combo.grid(row=1, column=1, sticky=tk.W, padx=12)
-
-        ttk.Label(self, text="Title", font=("Segoe UI", 9, "bold")).grid(
-            row=2, column=0, columnspan=2, sticky=tk.W, **pad
-        )
-        self.title_var = tk.StringVar(value=default_title)
-        ttk.Entry(self, textvariable=self.title_var, width=48).grid(row=3, column=0, columnspan=2, sticky=tk.W, padx=12)
-
-        self.preview_var = tk.StringVar()
-        ttk.Label(self, textvariable=self.preview_var, foreground=theme["muted_fg"], wraplength=400).grid(
-            row=4, column=0, columnspan=2, sticky=tk.W, padx=12, pady=(8, 0)
-        )
-        self.title_var.trace_add("write", lambda *_: self._update_preview())
-        self.ext_var.trace_add("write", lambda *_: self._update_preview())
-        self.content_var.trace_add("write", lambda *_: self._update_preview())
-        self._update_preview()
-
-        btn_frame = ttk.Frame(self)
-        btn_frame.grid(row=6, column=0, columnspan=2, sticky=tk.E, padx=12, pady=16)
-        ttk.Button(btn_frame, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btn_frame, text="Export", command=self._do_export).pack(side=tk.RIGHT)
-
-        force_redraw(self)
-
-    def _on_content_change(self, _event=None):
-        key = self.content_var.get()
-        opts = EXPORT_EXT_OPTIONS[key]
-        self.ext_combo.configure(values=opts)
-        self.ext_var.set(opts[0])
-
-    def _filename_for(self):
-        date_str = datetime.now().strftime("%Y-%m-%d")
-        return sanitize_filename(f"{date_str} - {self.title_var.get()}") + self.ext_var.get()
-
-    def _update_preview(self):
-        self.preview_var.set(f"Will save as: {self.content_var.get()}\\{self._filename_for()}")
-
-    def _do_export(self):
-        key = self.content_var.get()
-        content = self.get_content_cb(key)
-        if not content:
-            messagebox.showinfo(
-                "Nothing to export", f"No {key.lower()} content available for this recording.", parent=self
-            )
-            return
-        folder = os.path.join(self.export_root, key)
-        try:
-            os.makedirs(folder, exist_ok=True)
-            path = unique_path(os.path.join(folder, self._filename_for()))
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(content)
-        except OSError as e:
-            messagebox.showerror("Export failed", str(e), parent=self)
-            return
-        self.destroy()
-        try:
-            os.startfile(folder)
-        except OSError:
-            pass
-        messagebox.showinfo("Exported", f"Saved to:\n{path}")
-
-
-DUMP_ALL_EXTENSIONS = {
-    "Summary": ".md",
-    "Transcript": ".txt",
-    "Mind Map": ".txt",
-    "Notes": ".txt",
-    "Raw JSON": ".json",
-}
-
-
-class DumpAllDialog(tk.Toplevel):
-    def __init__(self, parent, theme, default_title, get_content_cb, export_root):
-        super().__init__(parent)
-        self.title("Dump All")
-        self.geometry("440x220")
-        self.resizable(False, False)
-        self.transient(parent)
-        self.configure(bg=theme["bg"])
-        self.grab_set()
-        self.get_content_cb = get_content_cb
-        self.export_root = export_root
-
-        pad = {"padx": 12, "pady": 6}
-
-        ttk.Label(
-            self, text="Dumps Summary, Transcript, Mind Map, Notes, and Raw JSON\ninto one folder for this recording.",
-            foreground=theme["muted_fg"],
-        ).grid(row=0, column=0, sticky=tk.W, padx=12, pady=(12, 0))
-
-        ttk.Label(self, text="Title", font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky=tk.W, **pad)
-        self.title_var = tk.StringVar(value=default_title)
-        ttk.Entry(self, textvariable=self.title_var, width=48).grid(row=2, column=0, sticky=tk.W, padx=12)
-
-        self.zip_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(self, text="Also create a .zip archive", variable=self.zip_var).grid(
-            row=3, column=0, sticky=tk.W, padx=12, pady=(10, 0)
-        )
-
-        btn_frame = ttk.Frame(self)
-        btn_frame.grid(row=5, column=0, sticky=tk.E, padx=12, pady=16)
-        ttk.Button(btn_frame, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btn_frame, text="Dump All", command=self._do_dump).pack(side=tk.RIGHT)
-
-        force_redraw(self)
-
-    def _do_dump(self):
-        title = sanitize_filename(self.title_var.get())
-        date_str = datetime.now().strftime("%Y-%m-%d")
-        folder_name = f"{date_str} - {title}"
-        folder = unique_path(os.path.join(self.export_root, "All", folder_name))
-
-        written = []
-        skipped = []
-        try:
-            os.makedirs(folder, exist_ok=True)
-            for key in CONTENT_TYPES:
-                content = self.get_content_cb(key)
-                if not content:
-                    skipped.append(key)
-                    continue
-                path = os.path.join(folder, key + DUMP_ALL_EXTENSIONS[key])
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(content)
-                written.append(path)
-        except OSError as e:
-            messagebox.showerror("Dump failed", str(e), parent=self)
-            return
-
-        if not written:
-            messagebox.showinfo("Nothing to dump", "No content is available for this recording yet.", parent=self)
-            try:
-                os.rmdir(folder)
-            except OSError:
-                pass
-            return
-
-        zip_path = None
-        if self.zip_var.get():
-            import zipfile
-
-            zip_path = unique_path(os.path.join(self.export_root, "All", folder_name + ".zip"))
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for path in written:
-                    zf.write(path, arcname=os.path.basename(path))
-
-        self.destroy()
-        try:
-            os.startfile(os.path.dirname(zip_path) if zip_path else folder)
-        except OSError:
-            pass
-        msg = f"Saved {len(written)} file(s) to:\n{folder}"
-        if skipped:
-            msg += f"\n\nSkipped (no content): {', '.join(skipped)}"
-        if zip_path:
-            msg += f"\n\nZip created:\n{zip_path}"
-        messagebox.showinfo("Dumped", msg)
-
-
-class TagManagerDialog(tk.Toplevel):
-    def __init__(self, parent, theme, tags, on_rename):
-        super().__init__(parent)
-        self.title("Tags")
-        self.geometry("460x420")
-        self.transient(parent)
-        self.configure(bg=theme["bg"])
-        self.grab_set()
-        self.tags = list(tags.keys())
-        self.counts = tags
-        self.on_rename = on_rename
-
-        ttk.Label(
-            self,
-            text="Rename or merge a tag - the change is applied to every recording that uses it.",
-            foreground=theme["muted_fg"],
-            wraplength=420,
-        ).pack(anchor=tk.W, padx=12, pady=(12, 6))
-
-        self.listbox = tk.Listbox(
-            self,
-            bg=theme["panel_bg"],
-            fg=theme["fg"],
-            selectbackground=theme["select_bg"],
-            selectforeground=theme["select_fg"],
-            exportselection=False,
-            relief=tk.FLAT,
-            height=12,
-        )
-        self.listbox.pack(fill=tk.BOTH, expand=True, padx=12)
-        for tag in self.tags:
-            self.listbox.insert(tk.END, f"{tag}  ({self.counts[tag]})")
-
-        ttk.Label(self, text="New name").pack(anchor=tk.W, padx=12, pady=(10, 0))
-        self.new_var = tk.StringVar()
-        ttk.Entry(self, textvariable=self.new_var, width=40).pack(anchor=tk.W, padx=12)
-        ttk.Label(self, text="Leave blank to delete the tag.", foreground=theme["muted_fg"]).pack(
-            anchor=tk.W, padx=12
-        )
-
-        buttons = ttk.Frame(self)
-        buttons.pack(fill=tk.X, padx=12, pady=12)
-        ttk.Button(buttons, text="Close", command=self.destroy).pack(side=tk.RIGHT)
-        ttk.Button(buttons, text="Apply", command=self._apply).pack(side=tk.RIGHT, padx=(0, 6))
-
-        self.listbox.bind("<<ListboxSelect>>", self._on_select)
-        force_redraw(self)
-
-    def _on_select(self, _event=None):
-        selection = self.listbox.curselection()
-        if selection:
-            self.new_var.set(self.tags[selection[0]])
-
-    def _apply(self):
-        selection = self.listbox.curselection()
-        if not selection:
-            messagebox.showinfo("Select a tag", "Pick a tag to rename or delete.", parent=self)
-            return
-        old = self.tags[selection[0]]
-        new = self.new_var.get().strip()
-        if new == old:
-            self.destroy()
-            return
-        if not new and not messagebox.askyesno(
-            "Delete tag", f"Remove '{old}' from every recording?", parent=self
-        ):
-            return
-        self.destroy()
-        self.on_rename(old, new)
-
-
-class HistoryDialog(tk.Toplevel):
-    def __init__(self, parent, theme, versions, on_restore):
-        super().__init__(parent)
-        self.title("Note History")
-        self.geometry("560x360")
-        self.transient(parent)
-        self.configure(bg=theme["bg"])
-        self.grab_set()
-        self.versions = versions
-        self.on_restore = on_restore
-
-        ttk.Label(
-            self,
-            text="Previous versions kept by your sync server. Restoring saves that version as the current note.",
-            foreground=theme["muted_fg"],
-            wraplength=520,
-        ).pack(anchor=tk.W, padx=12, pady=(12, 6))
-
-        self.listbox = tk.Listbox(
-            self,
-            bg=theme["panel_bg"],
-            fg=theme["fg"],
-            selectbackground=theme["select_bg"],
-            selectforeground=theme["select_fg"],
-            exportselection=False,
-            relief=tk.FLAT,
-        )
-        self.listbox.pack(fill=tk.BOTH, expand=True, padx=12)
-        for version in versions:
-            record = version.get("record") or {}
-            preview = (record.get("note") or "").replace("\n", " ")[:80]
-            tags = ", ".join(record.get("tags") or [])
-            stamp = str(version.get("storedAt") or "")
-            label = f"{stamp[11:19]}  {preview or '(empty note)'}"
-            if tags:
-                label += f"  [{tags}]"
-            self.listbox.insert(tk.END, label)
-
-        buttons = ttk.Frame(self)
-        buttons.pack(fill=tk.X, padx=12, pady=12)
-        ttk.Button(buttons, text="Close", command=self.destroy).pack(side=tk.RIGHT)
-        ttk.Button(buttons, text="Restore", command=self._restore).pack(side=tk.RIGHT, padx=(0, 6))
-        force_redraw(self)
-
-    def _restore(self):
-        selection = self.listbox.curselection()
-        if not selection:
-            messagebox.showinfo("Select a version", "Pick a version to restore.", parent=self)
-            return
-        version = self.versions[selection[0]]
-        self.destroy()
-        self.on_restore(version.get("record") or {})
-
-
-class TagEntryDialog(tk.Toplevel):
-    """One tag, applied to every selected recording."""
-
-    def __init__(self, parent, theme, count, on_apply):
-        super().__init__(parent)
-        self.title("Add Tag")
-        self.geometry("430x190")
-        self.resizable(False, False)
-        self.transient(parent)
-        self.configure(bg=theme["bg"])
-        self.grab_set()
-        self.on_apply = on_apply
-
-        ttk.Label(
-            self,
-            text=f"Tag added to {count} selected recording(s). Existing tags are kept.",
-            foreground=theme["muted_fg"],
-            wraplength=390,
-        ).pack(anchor=tk.W, padx=14, pady=(16, 8))
-
-        self.tag_var = tk.StringVar()
-        entry = ttk.Entry(self, textvariable=self.tag_var, width=36)
-        entry.pack(anchor=tk.W, padx=14)
-        entry.focus_set()
-        entry.bind("<Return>", lambda _e: self._apply())
-
-        buttons = ttk.Frame(self)
-        buttons.pack(fill=tk.X, padx=14, pady=16)
-        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side=tk.RIGHT)
-        ttk.Button(buttons, text="Add Tag", style="Gold.TButton", command=self._apply).pack(
-            side=tk.RIGHT, padx=(0, 6)
-        )
-        force_redraw(self)
-
-    def _apply(self):
-        tag = self.tag_var.get().strip()
-        if not tag:
-            messagebox.showinfo("Tag needed", "Type a tag name first.", parent=self)
-            return
-        self.destroy()
-        self.on_apply(tag)
 
 
 class PocketViewer(tk.Tk):
@@ -890,6 +551,13 @@ class PocketViewer(tk.Tk):
         self.recordings = []
         self.detail_cache = {}
         self.cache = DetailCache()
+        # Ranked full-text index over cached transcripts, summaries and notes,
+        # plus the passages "Ask Your Library" retrieves from.
+        self.index = library_index.LibraryIndex()
+        self._ask_dialog = None
+        self._breakdown_running = False
+        self._breakdown_cancel = None
+        self._stream_started = False
         self._fetching = set()
         self.text_widgets = []
         self._mono_texts = set()
@@ -933,6 +601,9 @@ class PocketViewer(tk.Tk):
         self.apply_theme()
         self.after(100, self._poll_queue)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        # Index whatever the detail cache already holds, in the background, so
+        # search and Ask work on the first run of this build.
+        self.after(400, self._backfill_index)
 
         self._setup_sync()
         if self.config_data.get("pocket_api_key"):
@@ -967,6 +638,10 @@ class PocketViewer(tk.Tk):
         self.menubar.add_cascade(label="File", menu=file_menu)
 
         view_menu = tk.Menu(self.menubar, tearoff=0)
+        view_menu.add_command(
+            label="Ask Your Library...", command=self._open_ask, accelerator="Ctrl+Shift+A"
+        )
+        view_menu.add_separator()
         view_menu.add_command(label="Undo", command=self._undo_last)
         view_menu.add_separator()
         view_menu.add_command(label="Zoom In", command=lambda: self._zoom(1))
@@ -1032,6 +707,7 @@ class PocketViewer(tk.Tk):
         self.bind_all("<Control-equal>", lambda _e: self._zoom(1))
         self.bind_all("<Control-minus>", lambda _e: self._zoom(-1))
         self.bind_all("<Control-Key-0>", lambda _e: self._zoom(0))
+        self.bind_all("<Control-Shift-A>", lambda _e: self._open_ask())
         self.bind_all("<F5>", lambda _e: self._init_client_and_load())
         self.bind_all("<Escape>", lambda _e: self._clear_search())
 
@@ -1078,6 +754,7 @@ class PocketViewer(tk.Tk):
         detail = self.client.get_recording(recording_id)
         self.detail_cache[recording_id] = detail
         self.cache.save(recording_id, detail, self._title_for(recording_id))
+        self._index_detail(recording_id, detail)
         return detail
 
     def _get_export_content(self, content_key):
@@ -1471,6 +1148,12 @@ class PocketViewer(tk.Tk):
             ttk.Button(
                 bar, text="Break Down Further (AI)", style="Gold.TButton", command=self._on_breakdown_click
             ).pack(side=tk.LEFT, padx=(2, 0))
+            # Only meaningful while a streamed answer is arriving, but always
+            # present so the row does not jump when it starts.
+            self.breakdown_cancel_btn = ttk.Button(
+                bar, text="Cancel", command=self._cancel_breakdown, state=tk.DISABLED
+            )
+            self.breakdown_cancel_btn.pack(side=tk.LEFT, padx=(8, 0))
 
         text = tk.Text(
             frame,
@@ -1783,6 +1466,10 @@ class PocketViewer(tk.Tk):
         settings_store.save_data(self.local_data)
         self.note_dirty = False
         self.note_status_var.set("Saved " + datetime.now().strftime("%H:%M"))
+        detail = self._cached_detail(recording_id)
+        if detail:
+            # Notes are searchable and quotable, so the index follows the save.
+            self._index_detail(recording_id, detail)
         if self.preview_var.get():
             self._render_note_preview()
         self._apply_filter()  # tags may now match/unmatch a search or tag filter
@@ -2066,6 +1753,7 @@ class PocketViewer(tk.Tk):
             detail = self.client.get_recording(recording_id)
             self.detail_cache[recording_id] = detail
             self.cache.save(recording_id, detail, self._title_for(recording_id))
+            self._index_detail(recording_id, detail)
             self.result_queue.put(("detail_done", recording_id, detail))
         except PocketAPIError as e:
             self.result_queue.put(("detail_failed", recording_id, str(e)))
@@ -2076,10 +1764,25 @@ class PocketViewer(tk.Tk):
 
     # ---------- AI breakdown ----------
 
+    def _breakdown_source(self, detail):
+        """What to break down: what was actually said, not a summary of it.
+
+        The old code sent the summary whenever Pocket had one, which asked a
+        second model to re-summarise a summary. The transcript is the real
+        content; long ones are chunked by `breakdowns.plan`.
+        """
+        transcript = content.transcript_text(detail)
+        if transcript.strip():
+            return transcript
+        return content.summary_markdown(detail)
+
     def _on_breakdown_click(self):
         recording_id = self._current_recording_id()
         if not recording_id:
             messagebox.showinfo("No selection", "Select a recording first.")
+            return
+        if self._breakdown_running:
+            self.status_var.set("A breakdown is already running - cancel it or wait for it.")
             return
         cfg = dict(self.config_data)
         try:
@@ -2090,28 +1793,197 @@ class PocketViewer(tk.Tk):
                 f"{exc}\n\nFile > Settings > AI Breakdown",
             )
             return
-        detail = self.detail_cache.get(recording_id)
+        detail = self._cached_detail(recording_id)
         if not detail:
             messagebox.showinfo("Still loading", "Wait for the recording detail to finish loading.")
             return
-        source = content.summary_markdown(detail) or content.transcript_text(detail)
-        if not source:
+        source = self._breakdown_source(detail)
+        if not source.strip():
             messagebox.showinfo("Nothing to break down", "This recording has no summary or transcript yet.")
             return
 
+        self._breakdown_running = True
+        self._breakdown_cancel = threading.Event()
+        self._stream_started = False
+        self.breakdown_cancel_btn.configure(state=tk.NORMAL)
+        self.notebook.select(0)  # the answer lands in Summary
         self.status_var.set(f"Asking {spec['label']} ({spec['model']}) for a breakdown...")
         threading.Thread(
             target=self._breakdown_worker, args=(recording_id, cfg, source), daemon=True
         ).start()
 
     def _breakdown_worker(self, recording_id, cfg, source):
+        def on_delta(piece):
+            self.result_queue.put(("breakdown_delta", piece))
+
+        def on_progress(message):
+            self.result_queue.put(("breakdown_progress", message))
+
         try:
-            result = llm_client.breakdown_summary(cfg, source)
-            self.result_queue.put(("breakdown_done", recording_id, result))
+            result, cached = breakdowns.run(
+                cfg,
+                source,
+                on_delta=on_delta,
+                on_progress=on_progress,
+                cancel=self._breakdown_cancel,
+            )
+            self.result_queue.put(("breakdown_done", recording_id, result, cached))
+        except llm_client.Cancelled:
+            self.result_queue.put(("breakdown_cancelled", recording_id))
         except llm_client.LLMError as exc:
-            self.result_queue.put(("error", str(exc)))
+            self.result_queue.put(("breakdown_failed", recording_id, str(exc)))
         except Exception as exc:
-            self.result_queue.put(("error", f"Unexpected error during AI breakdown: {exc}"))
+            self.result_queue.put(
+                ("breakdown_failed", recording_id, f"Unexpected error during AI breakdown: {exc}")
+            )
+
+    def _cancel_breakdown(self):
+        if self._breakdown_cancel is not None:
+            self._breakdown_cancel.set()
+            self.status_var.set("Cancelling the breakdown...")
+
+    def _append_breakdown_stream(self, piece):
+        """Show the answer as it arrives; it is re-rendered as markdown once
+        complete, so the raw text is only visible for the seconds it streams."""
+        widget = self.summary_text
+        if not self._stream_started:
+            widget.configure(state=tk.NORMAL)
+            widget.delete("1.0", tk.END)
+            widget.insert(tk.END, "Generating breakdown...\n\n")
+            self._stream_started = True
+        widget.configure(state=tk.NORMAL)
+        widget.insert(tk.END, piece)
+        widget.see(tk.END)
+        widget.configure(state=tk.DISABLED)
+
+    def _finish_breakdown(self, message):
+        kind, recording_id = message[0], message[1]
+        self._breakdown_running = False
+        self._breakdown_cancel = None
+        self._stream_started = False
+        self.breakdown_cancel_btn.configure(state=tk.DISABLED)
+        detail = self._cached_detail(recording_id)
+        showing = self._current_recording_id() == recording_id
+
+        if kind == "breakdown_done":
+            _, _, text, cached = message
+            # A cache hit usually means the recording already holds this text.
+            # Writing it back would rewrite the whole store and queue a sync for
+            # nothing, so only save when the stored value actually differs.
+            if settings_store.get_breakdown(self.local_data, recording_id) != text:
+                settings_store.set_breakdown(self.local_data, recording_id, text)
+                settings_store.save_data(self.local_data)
+                self._kick_sync()
+            if showing and detail:
+                self._render_detail(recording_id, detail)
+            self.status_var.set(
+                "Loaded the saved breakdown for this model"
+                if cached
+                else "AI breakdown saved with this recording"
+            )
+            return
+
+        if showing and detail:
+            self._render_detail(recording_id, detail)
+        if kind == "breakdown_cancelled":
+            self.status_var.set("Breakdown cancelled - nothing was saved")
+            return
+        self.status_var.set("Error")
+        messagebox.showerror("AI breakdown failed", message[2])
+
+    # ---------- ask your library ----------
+
+    def _open_ask(self):
+        if self._ask_dialog is not None:
+            try:
+                if self._ask_dialog.winfo_exists():
+                    # Opening a citation hides the window so the recording it
+                    # came from is not covered by it.
+                    self._ask_dialog.deiconify()
+                    self._ask_dialog.lift()
+                    self._ask_dialog.focus_set()
+                    return
+            except tk.TclError:
+                pass
+        self._ask_dialog = ui_ask.AskDialog(
+            self,
+            dict(self.config_data),
+            self.index,
+            THEMES.get(self.theme_name) or THEMES["dark"],
+            self._open_citation,
+        )
+
+    def _open_citation(self, recording_id, needle=""):
+        """Jump from an answer's source to the recording it came from."""
+        if not recording_id:
+            return
+        if not self.tree.exists(recording_id):
+            self.status_var.set(
+                "That recording is filtered out of the list - clear the search or filters first."
+            )
+            return
+        self.tree.selection_set(recording_id)
+        self.tree.focus(recording_id)
+        self.tree.see(recording_id)
+        self._on_select(None)
+        if self._ask_dialog is not None:
+            try:
+                self._ask_dialog.withdraw()
+            except tk.TclError:
+                pass
+        if needle:
+            # Wait for the detail to render before highlighting inside it.
+            self.after(300, lambda: self._highlight_needle(needle))
+
+    # ---------- search index ----------
+
+    def _index_detail(self, recording_id, detail):
+        """Keep the search index in step with the detail cache. It is derived
+        data, so a failure here must never interrupt reading or saving."""
+        try:
+            rec = next((r for r in self.recordings if r.get("id") == recording_id), None) or {}
+            note = settings_store.get_note(self.local_data, recording_id)["note"]
+            self.index.index_recording(
+                recording_id,
+                detail,
+                rec.get("title") or "",
+                rec.get("recording_at") or "",
+                note,
+            )
+        except Exception as exc:
+            applog.get("index").warning("could not index %s: %s", recording_id, exc)
+
+    def _backfill_index(self):
+        threading.Thread(target=self._backfill_worker, daemon=True).start()
+
+    def _backfill_worker(self):
+        """Index every recording already in the detail cache, once per launch.
+
+        Only cached recordings can be indexed - fetching the whole library to
+        build an index would burn the user's Pocket rate limit on startup.
+        """
+        indexed = 0
+        try:
+            records = self.local_data.get("records") or {}
+            by_id = {r.get("id"): r for r in self.recordings if r.get("id")}
+            for recording_id in sorted(self.cache.ids()):
+                detail = self.cache.load(recording_id)
+                if not detail:
+                    continue
+                rec = by_id.get(recording_id) or {}
+                note = (records.get(recording_id) or {}).get("note") or ""
+                # 0 means the fingerprint still matches: nothing was re-chunked.
+                if self.index.index_recording(
+                    recording_id,
+                    detail,
+                    rec.get("title") or "",
+                    rec.get("recording_at") or "",
+                    note,
+                ):
+                    indexed += 1
+        except Exception as exc:
+            applog.get("index").warning("index backfill failed: %s", exc)
+        self.result_queue.put(("index_ready", indexed))
 
     # ---------- queue polling (keeps all Tk calls on main thread) ----------
 
@@ -2127,6 +1999,7 @@ class PocketViewer(tk.Tk):
                     _, items = msg
                     self.recordings = items
                     self.cache.prune([r.get("id") for r in items if r.get("id")])
+                    self.index.prune([r.get("id") for r in items if r.get("id")])
                     self._apply_filter()
                     self.status_var.set(f"{len(items)} recordings loaded")
                 elif kind == "detail_done":
@@ -2144,17 +2017,16 @@ class PocketViewer(tk.Tk):
                     else:
                         self.status_var.set("Error")
                         messagebox.showerror("Error", err)
-                elif kind == "breakdown_done":
-                    _, recording_id, result = msg
-                    settings_store.set_breakdown(self.local_data, recording_id, result)
-                    settings_store.save_data(self.local_data)
-                    sel = self.tree.selection()
-                    if sel and sel[0] == recording_id:
-                        detail = self._cached_detail(recording_id)
-                        if detail:
-                            self._render_detail(recording_id, detail)
-                    self._kick_sync()
-                    self.status_var.set("AI breakdown saved with this recording")
+                elif kind == "breakdown_delta":
+                    self._append_breakdown_stream(msg[1])
+                elif kind == "breakdown_progress":
+                    self.status_var.set(msg[1] + "...")
+                elif kind in ("breakdown_done", "breakdown_cancelled", "breakdown_failed"):
+                    self._finish_breakdown(msg)
+                elif kind == "index_ready":
+                    _, count = msg
+                    if count and not self._breakdown_running:
+                        self.status_var.set(f"Search index ready - {count} recordings searchable")
                 elif kind == "history_loaded":
                     _, recording_id, versions = msg
                     if not versions:
@@ -2283,7 +2155,16 @@ class PocketViewer(tk.Tk):
         show_hidden = self.show_hidden_var.get()
         tag_wanted = self.tag_filter_var.get() or ALL_TAGS
         cutoff = self._period_cutoff()
-        cached_hits = self.cache.search(needle) if needle else set()
+        content_hits = self.cache.search(needle) if needle else set()
+        if needle:
+            try:
+                # The FTS index ranks passages and also covers notes; the cache
+                # LIKE search stays as a fallback for anything not indexed yet.
+                content_hits |= {
+                    hit["recording_id"] for hit in self.index.search(needle, limit=400)
+                }
+            except Exception as exc:  # search must work even if the index is busy
+                applog.get("index").warning("index search failed: %s", exc)
         selected = self.tree.selection()
         focus = self.tree.focus()
 
@@ -2319,7 +2200,7 @@ class PocketViewer(tk.Tk):
                 )
                 # Cached summaries/transcripts extend search well beyond titles
                 # and local notes, without fetching every recording up front.
-                if needle not in haystack and rec_id not in cached_hits:
+                if needle not in haystack and rec_id not in content_hits:
                     continue
             rows.append(
                 (
@@ -2355,7 +2236,11 @@ class PocketViewer(tk.Tk):
         if needle:
             self.status_var.set(
                 f"{len(rows)} match{'es' if len(rows) != 1 else ''}"
-                + (f" - {len(cached_hits)} from cached summaries/transcripts" if cached_hits else "")
+                + (
+                    f" - {len(content_hits)} from cached summaries, transcripts and notes"
+                    if content_hits
+                    else ""
+                )
             )
         self._highlight_search()
 
@@ -2391,7 +2276,12 @@ class PocketViewer(tk.Tk):
         return (self.summary_text, self.transcript_text, self.mindmap_text)
 
     def _highlight_search(self):
-        needle = self.search_var.get().strip()
+        self._highlight_needle(self.search_var.get().strip())
+
+    def _highlight_needle(self, needle):
+        """Highlight a phrase in the reading panes (search box, or a citation
+        the user opened from Ask Your Library)."""
+        needle = (needle or "").strip()
         for widget in self.text_widgets:
             widget.tag_remove("search_hit", "1.0", tk.END)
             widget.tag_remove("search_hit_current", "1.0", tk.END)
@@ -2500,8 +2390,15 @@ class PocketViewer(tk.Tk):
         self.status_var.set(f"Text size {size} pt")
 
     def _on_close(self):
+        if self._breakdown_cancel is not None:
+            self._breakdown_cancel.set()
         self._flush_note()
         self._cancel_status_poll()
+        for closable in (self.index, self.cache):
+            try:
+                closable.close()
+            except Exception:
+                pass
         self.destroy()
 
 

@@ -12,7 +12,7 @@
   <Identity
       Name="MadeBySaints.DesktopViewerforPocket"
       Publisher="CN=89F8DABE-3BFA-4072-8AA4-3FB3435DDE15"
-      Version="1.0.0.0" />
+      Version="1.1.0.0" />
 
   <Properties>
     <DisplayName>Desktop Viewer for Pocket</DisplayName>

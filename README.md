@@ -2,9 +2,27 @@
 
 An unofficial, third-party desktop viewer for [Pocket AI](https://heypocketai.com)
 recordings — browse summaries, transcripts, mind maps, tag/note your own recordings,
-generate AI breakdowns via Google Gemini, and export or archive anything to disk.
+search and ask questions across everything Pocket captured, generate AI breakdowns with the
+provider of your choice, and export or archive anything to disk.
 
 Not affiliated with or endorsed by Pocket AI.
+
+Don't want to run it from source? Download the current build from
+[Releases](https://github.com/MadeBySaints/desktop-viewer-for-pocket/releases) — one `.exe`,
+no installer, no Python needed.
+
+![The library with a summary open](docs/screenshots/app-main.png)
+
+<details>
+<summary>More screenshots</summary>
+
+Settings holds your Pocket key, the optional sync server and the AI provider:
+
+| Connection | AI Breakdown |
+| --- | --- |
+| ![Connection settings](docs/screenshots/app-settings.png) | ![AI provider settings](docs/screenshots/app-settings-ai.png) |
+
+</details>
 
 ## Running from source
 
@@ -25,7 +43,7 @@ hits inside the text, and `Ctrl+=` / `Ctrl+-` / `Ctrl+0` change the text size. I
 `Ctrl+A` selects everything, `h` toggles hidden and `t` tags the selection.
 
 Only one copy runs at a time: a second launch explains that and exits, because two windows
-would overwrite each other's `data.json`.
+would write the same notes store from stale copies of it.
 
 On first launch, use **File > Settings** to enter your Pocket API key (Pocket app → Settings →
 Developer → API Keys). The **AI Breakdown** tab is where breakdowns come from: choose Google
@@ -42,13 +60,29 @@ bundled into the app or committed to this repo.
 ## Features worth knowing
 
 **Search covers more than titles.** The app caches each recording's summary, transcript and mind
-map locally (`%APPDATA%\DesktopViewerForPocket\cache.sqlite3`), so search matches anything you've
-opened; the status bar says how many hits came from cached content. The cache is also what makes
-reading, notes and exporting work without a network connection. **View > Clear Detail Cache**
-empties it.
+map locally (`cache.sqlite3`) and indexes that text - plus your notes and tags - in a SQLite
+full-text index (`index.sqlite3`), so search is ranked and matches anything you have opened. The
+status bar says how many hits came from that content. The cache is also what makes reading, notes
+and exporting work without a network connection. **View > Clear Detail Cache** empties the
+cache; the index rebuilds from whatever is cached on the next launch.
+
+**Ask your library.** **View > Ask Your Library** (`Ctrl+Shift+A`) answers a question from your
+recordings: it retrieves the most relevant passages, sends only those to the provider you
+configured, and answers with numbered citations. Double-click a source to open that recording
+with the matching phrase highlighted. If the excerpts do not contain the answer, it says so
+instead of guessing.
+
+**Long recordings are read in parts.** A transcript over about 9,000 characters is condensed part
+by part and the parts are synthesized, instead of being truncated or refused. Finished answers
+are cached by provider + model + effort + source, so comparing models or coming back later does
+not pay for the same answer twice - the status bar says when a saved answer was loaded. Answers
+stream into the Summary tab as they are written, and **Cancel** stops a run mid-stream.
 
 **AI breakdowns are saved.** A generated breakdown belongs to the recording now: it survives
 reselecting, refreshing and restarting, exports with the summary, and syncs if sync is set up.
+Notes, tags, hidden state and breakdowns live in `library.sqlite3` (`data.json` from an older
+version is imported once and kept as `data.json.migrated`), one row per recording, so a save no
+longer rewrites the whole file.
 
 **Any provider, any model.** "Break Down Further" is no longer tied to one vendor. Gemini,
 OpenAI, Claude, DeepSeek, local servers and any OpenAI-compatible provider you bring yourself all

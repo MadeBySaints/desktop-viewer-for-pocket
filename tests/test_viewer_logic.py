@@ -1,6 +1,7 @@
 import os
 import queue
 import unittest
+from unittest import mock
 
 import helpers
 
@@ -8,7 +9,8 @@ helpers.isolate()
 helpers.install_tk_stub()
 
 import content  # noqa: E402
-import detail_cache  # noqa: E402
+import detail_cache
+import library_index  # noqa: E402
 import pocket_viewer as pv  # noqa: E402
 import settings_store  # noqa: E402
 import sync_client  # noqa: E402
@@ -154,6 +156,19 @@ class FakeTree:
             self.headings[column] = kwargs["text"]
 
 
+_OPEN_STORES = []
+
+
+def tearDownModule():
+    """Close the per-test SQLite stores so the suite does not leak handles."""
+    for store in _OPEN_STORES:
+        try:
+            store.close()
+        except Exception:
+            pass
+    _OPEN_STORES.clear()
+
+
 def make_viewer(recordings=None, records=None, show_hidden=False):
     view = pv.PocketViewer.__new__(pv.PocketViewer)
     view.tree = FakeTree()
@@ -171,6 +186,8 @@ def make_viewer(recordings=None, records=None, show_hidden=False):
     view.sync_status_var = Var("")
     view.status_var = Var("")
     view.cache = detail_cache.DetailCache(os.path.join(helpers.isolate(), "cache.sqlite3"))
+    view.index = library_index.LibraryIndex(os.path.join(helpers.isolate(), "index.sqlite3"))
+    _OPEN_STORES.extend((view.cache, view.index))
     view.detail_cache = {}
     view._fetching = set()
     view.summary_text = FakeText()
@@ -437,6 +454,47 @@ class BulkAndFilterTests(unittest.TestCase):
         view._set_hidden_many(("A", "B"), True)
         self.assertTrue(settings_store.is_hidden(view.local_data, "A"))
         self.assertTrue(settings_store.is_hidden(view.local_data, "B"))
+
+
+class FakeButton:
+    def configure(self, **_kwargs):
+        pass
+
+
+class BreakdownPersistenceTests(unittest.TestCase):
+    """A cache hit must not look like a fresh answer to the save path."""
+
+    def _view(self, breakdown):
+        view = make_viewer(records={"A": {"breakdown": breakdown}})
+        view.breakdown_cancel_btn = FakeButton()
+        return view
+
+    def test_loading_a_cached_breakdown_does_not_rewrite_the_store(self):
+        view = self._view("cached text")
+        saved = []
+        with mock.patch.object(settings_store, "save_data", lambda data: saved.append("save")), mock.patch.object(
+            view, "_kick_sync", lambda: saved.append("sync")
+        ):
+            view._finish_breakdown(("breakdown_done", "A", "cached text", True))
+        self.assertEqual(saved, [])
+        self.assertIn("Loaded", view.status_var.get())
+
+    def test_changed_text_is_saved_even_on_a_cache_hit(self):
+        view = self._view("old text")
+        saved = []
+        with mock.patch.object(settings_store, "save_data", lambda data: saved.append("save")), mock.patch.object(
+            view, "_kick_sync", lambda: saved.append("sync")
+        ):
+            view._finish_breakdown(("breakdown_done", "A", "new text", True))
+        self.assertEqual(saved, ["save", "sync"])
+        self.assertEqual(view.local_data["records"]["A"]["breakdown"], "new text")
+
+    def test_a_cancelled_run_saves_nothing(self):
+        view = self._view("kept")
+        with mock.patch.object(settings_store, "save_data") as save_data:
+            view._finish_breakdown(("breakdown_cancelled", "A"))
+        save_data.assert_not_called()
+        self.assertEqual(view.local_data["records"]["A"]["breakdown"], "kept")
 
 
 if __name__ == "__main__":
