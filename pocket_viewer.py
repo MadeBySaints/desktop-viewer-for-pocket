@@ -26,7 +26,6 @@ import markdown_view
 import settings_store
 import single_instance
 import ui_ask
-from content import sanitize_filename, unique_path
 from detail_cache import DetailCache
 import llm_client
 from pocket_client import PocketAPIError, PocketClient

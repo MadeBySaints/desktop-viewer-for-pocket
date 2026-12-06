@@ -2,9 +2,27 @@
 
 An unofficial, third-party desktop viewer for [Pocket AI](https://heypocketai.com)
 recordings — browse summaries, transcripts, mind maps, tag/note your own recordings,
-generate AI breakdowns via Google Gemini, and export or archive anything to disk.
+search and ask questions across everything Pocket captured, generate AI breakdowns with the
+provider of your choice, and export or archive anything to disk.
 
 Not affiliated with or endorsed by Pocket AI.
+
+Don't want to run it from source? Download the current build from
+[Releases](https://github.com/MadeBySaints/desktop-viewer-for-pocket/releases) — one `.exe`,
+no installer, no Python needed.
+
+![The library with a summary open](docs/screenshots/app-main.png)
+
+<details>
+<summary>More screenshots</summary>
+
+Settings holds your Pocket key, the optional sync server and the AI provider:
+
+| Connection | AI Breakdown |
+| --- | --- |
+| ![Connection settings](docs/screenshots/app-settings.png) | ![AI provider settings](docs/screenshots/app-settings-ai.png) |
+
+</details>
 
 ## Running from source
 

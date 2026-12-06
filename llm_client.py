@@ -280,12 +280,6 @@ def resolve(config):
     }
 
 
-def describe(config):
-    """Short label for the status bar / dialogs, e.g. 'OpenAI (ChatGPT) - gpt-6-sol'."""
-    spec = resolve(config)
-    return f"{spec['label']} - {spec['model']}"
-
-
 # ---------- prompts ----------
 
 
@@ -298,9 +292,6 @@ def build_prompt(content, effort_key, include_rules=False):
         extra = f"{SYSTEM_RULES}\n\n{extra}"
     return TASK.format(extra=extra, content=content)
 
-
-def system_rules():
-    return SYSTEM_RULES
 
 
 # ---------- transport ----------

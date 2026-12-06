@@ -26,7 +26,7 @@ endorsed by, or officially connected to Pocket AI.
 
 ## What's new in this version
 
-**Version 1.0.0 — Initial release**
+**Version 1.1.0 — Search your library, ask it questions, keep AI answers**
 
 - Browse all your Pocket AI recordings with full summaries, transcripts, and mind maps
 - Local notes and tags on any recording, with ranked full-text search across summaries,
