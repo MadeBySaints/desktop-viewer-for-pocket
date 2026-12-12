@@ -26,8 +26,7 @@ Settings holds your Pocket key, the optional sync server and the AI provider:
 
 ## Running from source
 
-Requires Python 3.12+ with Tkinter (included in standard Windows Python installs) and Pillow
-(`pip install pillow`, only needed for `generate_icon.py`).
+Requires Python 3.12+ with Tkinter, which comes with the standard Windows Python installer.
 
 ```
 python pocket_viewer.py
@@ -42,8 +41,8 @@ immediately, `Ctrl+Z` undoes your last local edit, `Ctrl+G` / `Shift+Ctrl+G` ste
 hits inside the text, and `Ctrl+=` / `Ctrl+-` / `Ctrl+0` change the text size. In the list,
 `Ctrl+A` selects everything, `h` toggles hidden and `t` tags the selection.
 
-Only one copy runs at a time: a second launch explains that and exits, because two windows
-would write the same notes store from stale copies of it.
+Only one copy runs at a time: a second launch tells you so and exits, because two windows could
+overwrite each other's notes.
 
 On first launch, use **File > Settings** to enter your Pocket API key (Pocket app → Settings →
 Developer → API Keys). The **AI Breakdown** tab is where breakdowns come from: choose Google
@@ -52,19 +51,19 @@ Studio, llama.cpp, vLLM), or **Other provider (bring your own)** for any OpenAI-
 (OpenRouter, Groq, Together, Mistral, xAI, a gateway you run) where you supply the base URL, model
 and key. Paste that provider's key and pick a model. The
 model field is editable and **Test AI connection** replaces it with the list your key can
-actually use, which is the quickest way out of a dead or overloaded model. Keys are stored
-per-user in `%APPDATA%\DesktopViewerForPocket\config.json`, one per provider, and on Windows
-encrypted with DPAPI so the file on its own doesn't hand over a working key. They are never
-bundled into the app or committed to this repo.
+actually use, which is the quickest way out of a dead or overloaded model. Your keys stay on
+your machine: each one is saved for your Windows account only and encrypted, so the file on its
+own does not give anyone a working key. Keys are never packed into the app or uploaded anywhere
+except the provider you chose.
 
 ## Features worth knowing
 
-**Search covers more than titles.** The app caches each recording's summary, transcript and mind
-map locally (`cache.sqlite3`) and indexes that text - plus your notes and tags - in a SQLite
-full-text index (`index.sqlite3`), so search is ranked and matches anything you have opened. The
-status bar says how many hits came from that content. The cache is also what makes reading, notes
-and exporting work without a network connection. **View > Clear Detail Cache** empties the
-cache; the index rebuilds from whatever is cached on the next launch.
+**Search covers more than titles.** The app keeps a copy of each recording's summary, transcript
+and mind map on your machine, and indexes that text - plus your notes and tags - so search is
+ranked and finds anything you have opened. The status bar says how many hits came from that
+content. That saved copy is also what makes reading, notes and exporting work without a network
+connection. **View > Clear Detail Cache** empties it; the search index rebuilds from whatever is
+saved on the next launch.
 
 **Ask your library.** **View > Ask Your Library** (`Ctrl+Shift+A`) answers a question from your
 recordings: it retrieves the most relevant passages, sends only those to the provider you
@@ -80,20 +79,18 @@ stream into the Summary tab as they are written, and **Cancel** stops a run mid-
 
 **AI breakdowns are saved.** A generated breakdown belongs to the recording now: it survives
 reselecting, refreshing and restarting, exports with the summary, and syncs if sync is set up.
-Notes, tags, hidden state and breakdowns live in `library.sqlite3` (`data.json` from an older
-version is imported once and kept as `data.json.migrated`), one row per recording, so a save no
-longer rewrites the whole file.
+Notes, tags, hidden state and breakdowns are stored per recording, so saving one note never
+rewrites everything else.
 
 **Any provider, any model.** "Break Down Further" is no longer tied to one vendor. Gemini,
 OpenAI, Claude, DeepSeek, local servers and any OpenAI-compatible provider you bring yourself all
 work, and **Effort** (Quick / Balanced / Thorough) controls how long the answer gets. For a
 bring-your-own provider you enter its base URL (for example `https://openrouter.ai/api/v1`), the
-model name it expects and its key; `/chat/completions` and `/models` are appended to that address. A Gemini `503` means that model is overloaded: the app retries
-twice and then tells you so, and picking another model in Settings is the fix. Every request
-carries the same strict output rules (three bold sections, bullets only, no preamble, no invented
-content), so breakdowns read the same whichever model wrote them; for a local server the rules go
-into the prompt as well, because some chat templates drop system messages. **Test AI connection**
-avoids typing model names blind - it lists what the endpoint really serves.
+model name it expects and its key. A Gemini `503` means that model is overloaded: the app retries
+twice and then tells you so, and picking another model in Settings is the fix. Every request asks
+for the same shape (three bold sections, bullets only, no preamble, no invented content), so
+breakdowns read the same whichever model wrote them. **Test AI connection** avoids typing model
+names blind - it lists what your key can really use.
 
 **Summaries are rendered as markdown.** Headings, bold/italic, bullets and numbered lists, task
 lists, quotes, fenced code, tables and clickable links are drawn properly in the Summary and
@@ -112,8 +109,7 @@ Map, the app jumps to the first one, and `Ctrl+G` walks the rest (switching tab 
 `Ctrl+A`, then right-click for bulk hide/unhide or *Add Tag to N*, or press `h` / `t`.
 
 **Text size is yours.** `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (or View menu) scales every pane and is
-remembered between runs; the process also opts into DPI awareness so Windows display scaling
-doesn't leave the window blurry.
+remembered between runs, and the window stays sharp when Windows display scaling is on.
 
 **Tags have a manager.** **Tags...** in the Notes tab lists every tag with its count and can
 rename or merge (or delete) one across all recordings, which keeps `legal` from drifting into
@@ -130,20 +126,9 @@ When a merge replaces something you wrote, the recording is marked *changed else
 reading pane and its right-click menu offers **Restore My Version** (local edits also have their
 own undo stack, which works without any server).
 
-**Logs.** Everything is written to `%APPDATA%\DesktopViewerForPocket\logs\app.log` (1 MB, 3
-rotations) with crash hooks, and **Help > Open Log Folder** opens it. When reporting a problem,
-that file is the useful thing to attach.
-
-## Tests
-
-Stdlib only, no test dependencies, and the GUI is exercised through a Tk stub so no display is
-needed:
-
-```
-python -m unittest discover -s tests -t tests -v
-```
-
-GitHub Actions runs this on Ubuntu and Windows for every push and PR (`.github/workflows/tests.yml`).
+**Logs.** The app keeps a small log file at
+`%APPDATA%\DesktopViewerForPocket\logs\app.log`, and **Help > Open Log Folder** opens it. When
+you report a problem, that file is the useful thing to attach.
 
 ## Optional: self-hosted cloud sync
 
@@ -159,9 +144,10 @@ cp .env.example .env        # put SYNC_TOKEN=$(openssl rand -hex 32) in it
 docker compose up -d --build
 ```
 
-It publishes `127.0.0.1:8080` only, so your existing Cloudflare Tunnel reaches it without
-exposing a port. Add a public hostname to the tunnel pointing at `http://localhost:8080` (or
-attach the tunnel container to the compose network and use `http://pocket-sync:8080`).
+It publishes `127.0.0.1:8080` only, so a tunnel or reverse proxy you control (Cloudflare Tunnel
+works well) can reach it without exposing a port. Add a public hostname to the tunnel pointing
+at `http://localhost:8080` (or attach the tunnel container to the compose network and use
+`http://pocket-sync:8080`).
 
 Then in the app: **File > Settings** → Sync Server URL (`https://pocket-sync.example.com`) and
 Sync Token (the same `SYNC_TOKEN` value). The app pulls once on launch and pushes after each
@@ -179,9 +165,8 @@ curl -fsS -H "Authorization: Bearer $SYNC_TOKEN" \
   https://pocket-sync.example.com/v1/sync?since=0 > pocket-sync-backup.json
 ```
 
-That `curl` is also a good cron job, since `since=0` returns the entire state.
-`sync_server/backup.sh https://pocket-sync.example.com "$SYNC_TOKEN"` wraps it in a timestamped
-file with `umask 077`. Restoring is posting that file back:
+That `curl` is also a good cron job, since `since=0` returns the entire state. Restoring is
+posting that file back:
 
 ```
 curl -fsS -X POST -H "Authorization: Bearer $SYNC_TOKEN" \
@@ -202,40 +187,16 @@ curl -fsS -H "Authorization: Bearer $SYNC_TOKEN" \
   https://pocket-sync.example.com/v1/devices
 ```
 
-**Undo.** Every accepted change stores the version it replaced (last 10 per recording), which is
-what the app's *Restore Note from Server History* uses. `GET /v1/history?recording_id=<id>` shows
-them as JSON.
+**Undo.** Every accepted change keeps the version it replaced (last 10 per recording), which is
+what the app's *Restore Note from Server History* uses.
 
-One tunnel caveat: if you put **Cloudflare Access** in front of this hostname, the app can't
-complete an interactive SSO login. Leave Access off for this hostname and let `SYNC_TOKEN` be
-the authentication, or the app will see the Access login page instead of JSON.
+One caveat: if you put **Cloudflare Access** in front of this address, the app cannot complete
+the interactive login. Leave Access off for this address and let the sync token be the
+authentication, or the app will see a login page instead of your notes.
 
-Conflicts: `note`+`tags` and `hidden` each carry their own timestamp and the newest wins per
-field, so two devices changing different things about the same recording both keep their
-changes. Two devices editing the *same* note at the same time resolve to the later save.
-Deleting a note or tag is stored as an empty value with a timestamp, which is what lets the
-deletion reach other devices instead of the old text reappearing. The server is a single-user
-endpoint: anyone holding `SYNC_TOKEN` can read and write those notes.
+If two machines change different things about the same recording - a note on one, the hidden
+flag on the other - both changes are kept. If both edit the *same* note at the same time, the
+later save wins. Deleting a note or tag reaches your other machines too, so old text does not
+come back. The server is a single-user endpoint: anyone who holds the sync token can read and
+write those notes.
 
-## Building the exe
-
-```
-build_exe.bat
-```
-
-Installs PyInstaller if missing, builds `dist\DesktopViewerForPocket.exe`. GitHub Actions
-builds this automatically on every push to `main` (see below for tagged releases).
-
-## Versioning and releases
-
-The `VERSION` file is the single source of truth — it's baked into the exe (shown in
-**Help > About**) and must match the git tag for a release build to succeed.
-
-To cut a release:
-1. Bump `VERSION` (e.g. `1.1.0`), commit.
-2. `git tag v1.1.0 && git push origin main --tags`
-3. GitHub Actions builds the exe and attaches it to a new GitHub Release automatically.
-
-## MSIX / Microsoft Store packaging
-
-See `msix/` — packaging assets and manifest for Microsoft Store distribution (in progress).
