@@ -65,4 +65,4 @@ Notes you chose to sync live on a server you operate; uninstalling the App does 
 
 ## Contact
 
-Questions about this policy: hunsinger89@gmail.com
+Questions about this policy: support@hydrasoftware.dev

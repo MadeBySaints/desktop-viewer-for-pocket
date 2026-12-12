@@ -200,3 +200,8 @@ later save wins. Deleting a note or tag reaches your other machines too, so old 
 come back. The server is a single-user endpoint: anyone who holds the sync token can read and
 write those notes.
 
+## License
+
+MIT - see [LICENSE](LICENSE).
+
+
